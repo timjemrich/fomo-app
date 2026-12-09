@@ -5,8 +5,10 @@ cd "$(dirname "$0")" || exit 1
 echo "Sending the FOMO app to GitHub..."
 if [ ! -d .git ]; then
   git init -q -b main || exit 1
-  git remote add origin https://github.com/timjemrich/fomo-app.git
+  git remote add origin https://timjemrich@github.com/timjemrich/fomo-app.git
 fi
+git config credential.helper osxkeychain
+echo "When it asks for Password, paste the GitHub code and press Enter (nothing shows as you paste)."
 git add -A
 git commit -q -m "Update FOMO app ($(date '+%b %d, %H:%M'))" || echo "No new changes since last time."
 git pull -q --rebase origin main --allow-unrelated-histories 2>/dev/null
