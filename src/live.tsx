@@ -64,6 +64,7 @@ export function Onboard({ onDone }: { onDone: () => void }) {
         <label className="row" style={{ gap: 12, minHeight: 44, fontSize: 15 }}><input type="checkbox" checked={adult} onChange={e => setAdult(e.target.checked)} style={{ width: 22, height: 22 }} />I am 18 or older</label>
         <button className="btn" type="submit" disabled={busy || !name.trim() || clean.length < 3 || !adult}>{busy ? 'Saving…' : 'Continue'}</button>
         {err && <p role="alert" style={{ fontSize: 13, color: 'var(--danger)' }}>{err}</p>}
+        <button className="btn ghost" type="button" onClick={() => api.signOut()}>Already have a profile? Sign in instead</button>
       </form>
     </div>
   );

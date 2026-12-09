@@ -23,6 +23,8 @@ export const signUp = async (email: string, password: string) => { const r = awa
 export const verifyCode = async (email: string, token: string) => check(await need().auth.verifyOtp({ email, token, type: 'email' }));
 export const onAuth = (cb: (signedIn: boolean) => void) => { const c = need(); c.auth.getSession().then(r => cb(!!r.data.session)); const s = c.auth.onAuthStateChange((_e, session) => cb(!!session)); return () => s.data.subscription.unsubscribe(); };
 export const signOut = async () => { await need().auth.signOut(); };
+// True when the saved sign-in still belongs to a real account (an account deleted elsewhere leaves a stale sign-in behind).
+export const accountExists = async () => { const r = await need().auth.getUser(); return !r.error && !!r.data.user; };
 export const myId = async () => (await need().auth.getSession()).data.session?.user.id ?? null;
 
 export interface Me { display_name: string; handle: string | null; ghost: boolean; is_public: boolean; share_live: 'close' | 'friends'; checkout_mode: 'close' | 'hours'; checkin_hours: number; }

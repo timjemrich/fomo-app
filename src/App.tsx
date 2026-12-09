@@ -108,6 +108,7 @@ export default function App() {
     if (!L || !signedIn) return;
     try {
       const prof = await api.loadMe();
+      if (!prof && !(await api.accountExists())) { await api.signOut(); return; } // stale sign-in from a removed account: back to the sign-in screen
       setHasProfile(!!prof);
       if (!prof) return;
       setMe({ name: prof.display_name, handle: prof.handle ?? '' }); setGhost(prof.ghost); setShareLive(prof.share_live); setProfileVis(prof.is_public ? 'public' : 'friends'); setHours(prof.checkout_mode === 'close' ? 0 : prof.checkin_hours);
