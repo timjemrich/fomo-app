@@ -90,3 +90,21 @@ div.setting { cursor: default; }
 .setting > .muted { white-space: nowrap; flex-shrink: 0; }
 .setting > .col { min-width: 0; }
 .toast { position: absolute; left: 16px; right: 16px; top: calc(16px + env(safe-area-inset-top)); z-index: 30; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--danger); background: var(--surface); color: var(--danger); font-size: 14px; font-weight: 500; text-align: left; }
+
+/* Phone fit: nothing in a scrolling screen may be squeezed to fit; it scrolls instead. */
+.screen > * { flex-shrink: 0; }
+html, body, #root { height: 100dvh; }
+/* Map pins: a solid label with the venue-type mark, so every spot reads clearly against the map. */
+.pin { text-shadow: none; padding: 4px; }
+.pin .tagline { display: flex; align-items: center; gap: 7px; padding: 5px 12px 5px 5px; border-radius: 20px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 2px 8px rgba(38,36,29,.14); }
+.pin .ic { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--btn-bg); color: var(--btn-fg); flex-shrink: 0; }
+.pin .txt { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; }
+.pin b { font-size: 14px; color: var(--text); white-space: nowrap; }
+.pin small { font-size: 11px; color: var(--crowd); font-weight: 600; }
+.pin.quiet small { color: var(--muted); font-weight: 500; }
+.pin.quiet .ic { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+.pin.dot::before { content: none; }
+.pin.dot .tagline { padding: 3px; }
+.pin.dot .txt { display: none; }
+.pin.dot .ic { width: 24px; height: 24px; }
+.pin.dot .ic svg { width: 14px; height: 14px; }

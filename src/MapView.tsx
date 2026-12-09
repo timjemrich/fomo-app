@@ -14,6 +14,13 @@ function boundsOf(c: City): [[number, number], [number, number]] {
   return [[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]];
 }
 
+// Venue type marks drawn on the map: martini glass for bars, disco ball for clubs, moon for after hours.
+const svg = (d: string) => `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const TYPE_ICON: Record<string, string> = {
+  bar: svg('<path d="M4 5h16l-8 8.5L4 5z"/><path d="M12 13.5V20M8 20h8"/><path d="M14.5 8.2l3.2-5"/>'),
+  club: svg('<circle cx="12" cy="13.5" r="7"/><path d="M12 3v3.5"/><path d="M5.3 11.5h13.4M5.6 16h12.8M9.5 7v13M14.5 7v13"/>'),
+  afters: svg('<path d="M19.5 14.5A8 8 0 0 1 9.5 4.500a8 8 0 1 0 10 10z"/><path d="M17 4v3M15.500 5.5h3"/>'),
+};
 export default function MapView({ venues, later, dark, onPick, friendsAt, city }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, string[]> }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -70,7 +77,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
         const b = document.createElement('button');
         b.className = 'pin' + (level === 'Quiet' ? ' quiet' : '') + (v.id.startsWith('osm') && level === 'Quiet' ? ' dot' : '');
         b.setAttribute('aria-label', v.name);
-        b.innerHTML = '<span class="who"></span><b></b><small></small>';
+        b.innerHTML = '<span class="who"></span><span class="tagline"><span class="ic">' + TYPE_ICON[v.type] + '</span><span class="txt"><b></b><small></small></span></span>';
         // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.
         const who = b.querySelector('.who')!;
         (friendsAt[v.id] ?? []).forEach(initials => { const a = document.createElement('span'); a.className = 'avatar'; a.textContent = initials; who.appendChild(a); });

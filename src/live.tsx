@@ -5,28 +5,36 @@ import * as api from './backend';
 const msg = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Try again.';
 
 export function SignIn() {
-  const [email, setEmail] = useState(''); const [code, setCode] = useState(''); const [sent, setSent] = useState(false);
+  const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [mode, setMode] = useState<'in' | 'new'>('in'); const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
-  const go = async (fn: () => Promise<unknown>, after?: () => void) => { setBusy(true); setErr(''); try { await fn(); after?.(); } catch (e) { setErr(msg(e)); } setBusy(false); };
+  const ok = /.+@.+\..+/.test(email.trim()) && pw.length >= 8;
+  const friendly = (e: unknown) => { const m = msg(e); return /invalid login/i.test(m) ? 'That email and password don\'t match. New here? Tap Create an account.' : /already registered/i.test(m) ? 'That email already has an account. Sign in instead.' : m; };
+  const submit = async () => {
+    setBusy(true); setErr('');
+    try { if (mode === 'in') await api.signIn(email.trim(), pw); else if (!(await api.signUp(email.trim(), pw))) setSent(true); }
+    catch (e) { setErr(friendly(e)); }
+    setBusy(false);
+  };
   return (
     <div className="welcome">
       <h1 className="serif" style={{ fontSize: 64, fontWeight: 600, letterSpacing: -2, lineHeight: 1 }}>fomo</h1>
       <p style={{ fontSize: 20, lineHeight: 1.4 }}>See where the night is.</p>
-      {!sent ? (
-        <form className="col" style={{ gap: 12, marginTop: 'auto' }} onSubmit={e => { e.preventDefault(); go(() => api.sendCode(email.trim()), () => setSent(true)); }}>
-          <label htmlFor="email" className="h2">Your email</label>
+      {sent ? (
+        <div className="col" style={{ gap: 12, marginTop: 'auto' }}>
+          <p className="h2">Check your email</p>
+          <p style={{ fontSize: 15, lineHeight: 1.5 }}>We sent a confirmation link to {email.trim()}. Open it, then come back here and sign in.</p>
+          <button className="btn ghost" type="button" onClick={() => { setSent(false); setMode('in'); }}>Back to sign in</button>
+        </div>
+      ) : (
+        <form className="col" style={{ gap: 12, marginTop: 'auto' }} onSubmit={e => { e.preventDefault(); if (ok && !busy) submit(); }}>
+          <label htmlFor="email" className="h2">Email</label>
           <input id="email" className="field" type="email" inputMode="email" autoComplete="email" autoCapitalize="none" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
-          <button className="btn" type="submit" disabled={busy || !/.+@.+\..+/.test(email.trim())}>{busy ? 'Sending…' : 'Send me a code'}</button>
+          <label htmlFor="pw" className="h2">Password</label>
+          <input id="pw" className="field" type="password" autoComplete={mode === 'in' ? 'current-password' : 'new-password'} value={pw} onChange={e => setPw(e.target.value)} placeholder="At least 8 characters" />
+          <button className="btn" type="submit" disabled={busy || !ok}>{busy ? 'One moment…' : mode === 'in' ? 'Sign in' : 'Create account'}</button>
+          <button className="btn ghost" type="button" onClick={() => { setMode(m => m === 'in' ? 'new' : 'in'); setErr(''); }}>{mode === 'in' ? 'Create an account' : 'I already have an account'}</button>
           {err && <p role="alert" style={{ fontSize: 13, color: 'var(--danger)' }}>{err}</p>}
           <p className="muted" style={{ fontSize: 12, textAlign: 'center' }}>For ages 18 and over.</p>
-        </form>
-      ) : (
-        <form className="col" style={{ gap: 12, marginTop: 'auto' }} onSubmit={e => { e.preventDefault(); go(() => api.verifyCode(email.trim(), code.trim())); }}>
-          <label htmlFor="code" className="h2">Enter the code sent to {email.trim()}</label>
-          <input id="code" className="field" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))} placeholder="123456" style={{ letterSpacing: 4, fontSize: 20 }} />
-          <button className="btn" type="submit" disabled={busy || code.length < 6}>{busy ? 'Checking…' : 'Continue'}</button>
-          <button className="btn ghost" type="button" onClick={() => { setSent(false); setCode(''); setErr(''); }}>Use a different email</button>
-          {err && <p role="alert" style={{ fontSize: 13, color: 'var(--danger)' }}>{err}</p>}
         </form>
       )}
     </div>

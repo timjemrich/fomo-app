@@ -14,8 +14,12 @@ const check = <T,>(r: { data: T | null; error: { message: string } | null }): T 
 const today = () => new Date().toISOString().slice(0, 10);
 
 // Sign-up and sign-in by text message code.
-// Sign-in by a 6-digit code sent to the person's email (text-message codes can replace this later).
-export const sendCode = async (email: string) => { check(await need().auth.signInWithOtp({ email, options: { shouldCreateUser: true } })); };
+// Sign-in by a link sent to the person's email; opening it returns to the app signed in (codes can replace this later).
+export const sendCode = async (email: string) => { check(await need().auth.signInWithOtp({ email, options: { shouldCreateUser: true, emailRedirectTo: window.location.origin } })); };
+// Email and password: no email round-trip, and the phone stays signed in until the person signs out.
+export const signIn = async (email: string, password: string) => { const r = await need().auth.signInWithPassword({ email, password }); if (r.error) throw new Error(r.error.message); };
+// Returns true when the account is ready right away, false when the project still requires an email confirmation first.
+export const signUp = async (email: string, password: string) => { const r = await need().auth.signUp({ email, password, options: { emailRedirectTo: window.location.origin } }); if (r.error) throw new Error(r.error.message); return !!r.data.session; };
 export const verifyCode = async (email: string, token: string) => check(await need().auth.verifyOtp({ email, token, type: 'email' }));
 export const onAuth = (cb: (signedIn: boolean) => void) => { const c = need(); c.auth.getSession().then(r => cb(!!r.data.session)); const s = c.auth.onAuthStateChange((_e, session) => cb(!!session)); return () => s.data.subscription.unsubscribe(); };
 export const signOut = async () => { await need().auth.signOut(); };
