@@ -32,6 +32,9 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
     let m: maplibregl.Map;
     try {
       m = new maplibregl.Map({ container: el.current, style: dark ? STYLE.dark : STYLE.light, bounds: boundsOf(city), fitBoundsOptions: { padding: PAD, maxZoom: 14.5 }, attributionControl: { compact: true, customAttribution: '© OpenStreetMap contributors' } });
+      // The map credit starts closed; it opens only when someone taps the small "i".
+      const shut = () => { const c = el.current?.querySelector('.maplibregl-ctrl-attrib'); c?.classList.remove('maplibregl-compact-show'); c?.removeAttribute('open'); };
+      shut(); m.once('load', shut); m.once('idle', shut);
     } catch { return; } // no WebGL: the list view still works
     map.current = m;
     // If the base map cannot load (offline, blocked), fall back to a plain ground so the glow and venues still show.
