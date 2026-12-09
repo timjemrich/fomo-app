@@ -1,0 +1,5 @@
+Paste the two values from the backend project after the = signs, then save.
+Do NOT paste the secret key or the database password here.
+
+Project URL = https://yendraaiidrfqhomlmmt.supabase.co
+Publishable key = sb_publishable_DNIseGIhALLbz0hBBDRG3A_VORUcf1R

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+_to_delete/
+.DS_Store
+*.zip
+ios/App/App/public/
+ios/App/Pods/
+.env

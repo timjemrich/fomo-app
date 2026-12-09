@@ -1,0 +1,90 @@
+import { useEffect, useRef } from 'react';
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import BASEMAPS from './basemaps.json';
+import { levelFor, levelStep, goingLabel, type City, type Venue } from './data';
+
+// Free, key-less base maps for now. A custom Honey Olive map style replaces these later.
+const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' };
+
+// Frame every venue in the city, leaving room for the controls on top and the friends card below.
+const PAD = { top: 215, bottom: 130, left: 80, right: 80 };
+function boundsOf(c: City): [[number, number], [number, number]] {
+  const lng = c.venues.map(v => v.lng), lat = c.venues.map(v => v.lat);
+  return [[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]];
+}
+
+export default function MapView({ venues, later, dark, onPick, friendsAt, city }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, string[]> }) {
+  const el = useRef<HTMLDivElement>(null);
+  const map = useRef<maplibregl.Map | null>(null);
+  const markers = useRef<maplibregl.Marker[]>([]);
+  const pick = useRef(onPick); pick.current = onPick;
+
+  useEffect(() => {
+    if (!el.current) return;
+    let m: maplibregl.Map;
+    try {
+      m = new maplibregl.Map({ container: el.current, style: dark ? STYLE.dark : STYLE.light, bounds: boundsOf(city), fitBoundsOptions: { padding: PAD, maxZoom: 14.5 }, attributionControl: { compact: true, customAttribution: '© OpenStreetMap contributors' } });
+    } catch { return; } // no WebGL: the list view still works
+    map.current = m;
+    // If the base map cannot load (offline, blocked), fall back to a plain ground so the glow and venues still show.
+    let fellBack = false;
+    m.on('error', () => {
+      if (fellBack || m.isStyleLoaded()) return;
+      fellBack = true;
+      const ground = getComputedStyle(document.documentElement).getPropertyValue('--ground').trim() || '#F4EFE4';
+      // Pre-rendered street maps of the sample cities ship with the app, so streets still show without the live map service.
+      const sources: Record<string, maplibregl.SourceSpecification> = {}; const layers: maplibregl.LayerSpecification[] = [{ id: 'bg', type: 'background', paint: { 'background-color': ground } }];
+      Object.entries(BASEMAPS as unknown as Record<string, [[number, number], [number, number], [number, number], [number, number]]>).forEach(([id, coordinates]) => {
+        sources['base-' + id] = { type: 'image', url: new URL(`./basemaps/${id}.jpg`, document.baseURI).href, coordinates };
+        layers.push({ id: 'base-' + id, type: 'raster', source: 'base-' + id, paint: { 'raster-fade-duration': 0 } });
+      });
+      m.setStyle({ version: 8, sources, layers });
+    });
+    return () => { m.remove(); map.current = null; };
+  }, [dark]);
+
+  // Changing city glides the map there.
+  useEffect(() => { map.current?.fitBounds(boundsOf(city), { padding: PAD, maxZoom: 14.5, duration: 1400, essential: true }); }, [city.id]);
+
+  useEffect(() => {
+    const m = map.current; if (!m) return;
+    const glowRgb = getComputedStyle(document.documentElement).getPropertyValue('--glow').trim() || '224,168,72';
+    const draw = () => {
+      const data = { type: 'FeatureCollection' as const, features: venues.map(v => {
+        const count = later ? v.goingTonight : v.hereNow;
+        return { type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [v.lng, v.lat] }, properties: { step: levelStep(levelFor(count)) } };
+      }) };
+      const src = m.getSource('crowd') as maplibregl.GeoJSONSource | undefined;
+      if (src) src.setData(data);
+      else {
+        m.addSource('crowd', { type: 'geojson', data });
+        // The glow: a wide soft halo plus a warmer core, both sized by crowd level. Quiet venues get none.
+        m.addLayer({ id: 'crowd-halo', type: 'circle', source: 'crowd', filter: ['>', ['get', 'step'], 1], paint: { 'circle-color': `rgb(${glowRgb})`, 'circle-blur': 1, 'circle-opacity': 0.5, 'circle-radius': ['interpolate', ['linear'], ['get', 'step'], 2, 60, 3, 95, 4, 130] } });
+        m.addLayer({ id: 'crowd-core', type: 'circle', source: 'crowd', filter: ['>', ['get', 'step'], 1], paint: { 'circle-color': `rgb(${glowRgb})`, 'circle-blur': 1, 'circle-opacity': 0.55, 'circle-radius': ['interpolate', ['linear'], ['get', 'step'], 2, 26, 3, 42, 4, 58] } });
+      }
+      markers.current.forEach(k => k.remove());
+      markers.current = venues.map(v => {
+        const count = later ? v.goingTonight : v.hereNow;
+        const level = levelFor(count);
+        const b = document.createElement('button');
+        b.className = 'pin' + (level === 'Quiet' ? ' quiet' : '') + (v.id.startsWith('osm') && level === 'Quiet' ? ' dot' : '');
+        b.setAttribute('aria-label', v.name);
+        b.innerHTML = '<span class="who"></span><b></b><small></small>';
+        // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.
+        const who = b.querySelector('.who')!;
+        (friendsAt[v.id] ?? []).forEach(initials => { const a = document.createElement('span'); a.className = 'avatar'; a.textContent = initials; who.appendChild(a); });
+        b.querySelector('b')!.textContent = v.name;
+        b.querySelector('small')!.textContent = later ? goingLabel(count) : level;
+        b.onclick = () => pick.current(v.id);
+        return new maplibregl.Marker({ element: b }).setLngLat([v.lng, v.lat]).addTo(m);
+      });
+    };
+    const safe = () => { try { draw(); } catch { /* style swapped mid-draw; the next styledata redraws */ } };
+    if (m.isStyleLoaded()) safe();
+    m.on('styledata', safe);
+    return () => { m.off('styledata', safe); };
+  }, [venues, later, dark, friendsAt]);
+
+  return <div ref={el} className="map" />;
+}
