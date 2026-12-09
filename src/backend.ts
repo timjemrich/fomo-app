@@ -3,7 +3,7 @@
 // the sample data in data.ts. Each function maps to a rule tested in backend/test.mjs.
 // Status: compiles, but has not been run against a live project yet.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { Friend, Level, Party, Venue, VenueType } from './data';
+import type { EventItem, Friend, Level, Party, Venue, VenueType } from './data';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = (import.meta.env.VITE_SUPABASE_KEY ?? import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined; // the publishable key
@@ -33,6 +33,13 @@ export const loadMe = async () => { const id = await myId(); return id ? check(a
 export const createMe = async (p: { display_name: string; handle: string; confirmed_adult: boolean }) => { const id = await myId(); if (id) check(await need().from('profiles').insert({ id, ...p })); };
 export const saveMe = async (patch: Partial<Me>) => { const id = await myId(); if (id) check(await need().from('profiles').update(patch).eq('id', id)); };
 
+const stampDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const dayOfStamp = (s: string) => stampDay(new Date(s));
+// Upcoming events in one city, soonest first.
+export async function loadEvents(city: string): Promise<EventItem[]> {
+  const rows = check(await need().from('events').select('id, venue_id, title, lineup, starts_at, ends_at, featured, category, venues!inner(name, city)').eq('venues.city', city).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)) as unknown as { id: number; venue_id: string; title: string; lineup: string[]; starts_at: string; featured: boolean; category: string | null; venues: { name: string; city: string } }[];
+  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup, day: dayOfStamp(e.starts_at), time: new Date(e.starts_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), category: e.category ?? 'party', featured: e.featured }));
+}
 // Venues with crowd levels for one city and day. Numbers below the minimum crowd never leave the database.
 export async function loadCity(city: string, day = today()): Promise<(Venue & { level: Level; going: number | null })[]> {
   const c = need();
@@ -45,11 +52,11 @@ export async function loadCity(city: string, day = today()): Promise<(Venue & { 
   const parties = new Map<string, Party>();
   for (const e of check(events) as { venue_id: string; title: string; lineup: string[]; starts_at: string; ends_at: string; featured: boolean; ticket_url: string | null }[]) {
     const t = (s: string) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric' });
-    if (!parties.has(e.venue_id)) parties.set(e.venue_id, { title: e.title, lineup: e.lineup, time: `${t(e.starts_at)} to ${t(e.ends_at)}`, featured: e.featured, tickets: !!e.ticket_url });
+    if (dayOfStamp(e.starts_at) === day && !parties.has(e.venue_id)) parties.set(e.venue_id, { title: e.title, lineup: e.lineup, time: `${t(e.starts_at)} to ${t(e.ends_at)}`, featured: e.featured, tickets: !!e.ticket_url });
   }
   return (check(venues) as { id: string; name: string; type: VenueType; lat: number; lng: number; takes_tables: boolean; closing_time: string | null }[]).map(v => {
     const l = levels.get(v.id);
-    return { id: v.id, name: v.name, type: v.type, kind: v.type === 'club' ? 'Club' : v.type === 'afters' ? 'After hours' : 'Bar', miles: 0, lat: v.lat, lng: v.lng,
+    return { id: v.id, name: v.name, type: v.type, kind: v.type === 'club' ? 'Club' : v.type === 'afters' ? 'After hours' : v.type === 'event' ? 'Event' : 'Bar', miles: 0, lat: v.lat, lng: v.lng,
       hereNow: 0, goingTonight: l?.going ?? 0, closes: v.closing_time ? v.closing_time.slice(0, 5) : 'late', tables: v.takes_tables, tonight: parties.get(v.id), level: l?.level ?? 'Quiet', going: l?.going ?? null };
   });
 }
@@ -83,7 +90,7 @@ export const logTicketClick = async (eventId: number) => { const id = await myId
 // --- Reads the screens need ---
 export const localDay = (offset = 0) => { const d = new Date(Date.now() + offset * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 export const myCheckin = async () => { const id = await myId(); if (!id) return null; const r = check(await need().from('checkins').select('venue_id, expires_at').eq('user_id', id).maybeSingle()) as { venue_id: string; expires_at: string } | null; return r && new Date(r.expires_at) > new Date() ? r.venue_id : null; };
-export const myPlans = async () => { const id = await myId(); if (!id) return []; return check(await need().from('plans').select('venue_id, day').eq('user_id', id).gte('day', localDay())) as { venue_id: string; day: string }[]; };
+export const myPlans = async () => { const id = await myId(); if (!id) return []; return (check(await need().from('plans').select('venue_id, day, venues(name, city)').eq('user_id', id).gte('day', localDay()).order('day')) as unknown as { venue_id: string; day: string; venues: { name: string; city: string } | null }[]).map(p => ({ venue_id: p.venue_id, day: p.day, name: p.venues?.name ?? '', city: p.venues?.city ?? '' })); };
 export const findProfile = async (handle: string) => (check(await need().rpc('find_profile', { p_handle: handle.trim().replace(/^@/, '') })) as { id: string; display_name: string; handle: string }[])[0] ?? null;
 const initials = (n: string) => n.trim().slice(0, 2).toUpperCase() || '??';
 export const incomingRequests = async (): Promise<Friend[]> => (check(await need().rpc('incoming_requests')) as { id: string; display_name: string; handle: string | null }[]).map(p => ({ id: p.id, name: p.display_name, initials: initials(p.display_name), handle: p.handle ?? '', close: false }));

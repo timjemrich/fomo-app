@@ -19,6 +19,7 @@ const svg = (d: string) => `<svg aria-hidden="true" width="18" height="18" viewB
 const TYPE_ICON: Record<string, string> = {
   bar: svg('<path d="M4 5h16l-8 8.5L4 5z"/><path d="M12 13.5V20M8 20h8"/><path d="M14.5 8.2l3.2-5"/>'),
   club: svg('<circle cx="12" cy="13.5" r="7"/><path d="M12 3v3.5"/><path d="M5.3 11.5h13.4M5.6 16h12.8M9.5 7v13M14.5 7v13"/>'),
+  event: svg('<path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.800z"/>'),
   afters: svg('<path d="M19.5 14.5A8 8 0 0 1 9.5 4.500a8 8 0 1 0 10 10z"/><path d="M17 4v3M15.500 5.5h3"/>'),
 };
 export default function MapView({ venues, later, dark, onPick, friendsAt, city }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, string[]> }) {
@@ -35,6 +36,9 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
       // The map credit starts closed; it opens only when someone taps the small "i".
       const shut = () => { const c = el.current?.querySelector('.maplibregl-ctrl-attrib'); c?.classList.remove('maplibregl-compact-show'); c?.removeAttribute('open'); };
       shut(); m.once('load', shut); m.once('idle', shut);
+      // With every real venue on the map, quiet spots show as icons until you zoom in; then their names appear.
+      const near = () => el.current?.classList.toggle('near', m.getZoom() >= 14.2);
+      near(); m.on('zoom', near);
     } catch { return; } // no WebGL: the list view still works
     map.current = m;
     // If the base map cannot load (offline, blocked), fall back to a plain ground so the glow and venues still show.

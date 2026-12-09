@@ -3,10 +3,10 @@ import MapView from './MapView';
 import { Avatar, Icon, Meter } from './ui';
 import * as api from './backend';
 import { Onboard, SignIn } from './live';
-import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type Friend, type Venue } from './data';
+import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type Friend, type Venue } from './data';
 
-type Tab = 'explore' | 'friends' | 'you';
-type Kind = 'all' | 'bar' | 'club' | 'afters';
+type Tab = 'explore' | 'plans' | 'friends' | 'you';
+type Kind = 'all' | 'bar' | 'club' | 'afters' | 'event';
 type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'tickets' | 'table' | 'table-sent' | { friend: Friend };
 const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive'];
 const load = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : d; } catch { return d; } };
@@ -17,6 +17,7 @@ const tap = () => { try { navigator.vibrate?.(10); } catch { /* no haptics */ } 
 const dayOf = (offset: number) => new Date(Date.now() + offset * 864e5);
 const dayShort = (offset: number) => offset === 0 ? 'Tonight' : offset === 1 ? 'Tomorrow' : dayOf(offset).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
 const dayLong = (offset: number) => offset === 0 ? 'tonight' : offset === 1 ? 'tomorrow' : 'on ' + dayOf(offset).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+const CATS: Record<string, string> = { party: 'Party', dj: 'Live DJ', festival: 'Festival', wellness: 'Wellness', live: 'Live music', other: 'Event' };
 function dayFactor(offset: number, id: string) {
   if (offset === 0) return 1;
   const wd = dayOf(offset).getDay(); const base = wd === 5 || wd === 6 ? 1.1 : wd === 4 ? 0.7 : wd === 0 ? 0.5 : 0.35;
@@ -60,6 +61,9 @@ export default function App() {
   const [hasProfile, setHasProfile] = useState<boolean | null>(L ? null : true);
   const [liveVenues, setLiveVenues] = useState<Record<string, Venue[]>>({});
   const [err, setErr] = useState('');
+  const [q, setQ] = useState('');                                        // venue search text
+  const [liveEvents, setLiveEvents] = useState<Record<string, EventItem[]>>({});
+  const [planList, setPlanList] = useState<{ venue_id: string; day: string; name: string; city: string }[]>([]);
   const [pending, setPending] = useState<string[]>([]);
   const [blocked, setBlocked] = useState<Friend[]>([]);
   const [addText, setAddText] = useState('');
@@ -78,29 +82,37 @@ export default function App() {
   useEffect(() => { document.documentElement.dataset.theme = 'light'; }, []);
 
   // My own check-in and plans count toward the crowd, with or without ghost mode.
-  const venues = useMemo<Venue[]>(() => {
+  const cityAll = useMemo<Venue[]>(() => {
     // Live: levels and counts come from the database as they are. Sample: my own check-in and plans are added locally.
-    if (L) return [...(liveVenues[`${city.id}@${day}`] ?? []), ...(real[city.id] ?? [])].filter(v => kind === 'all' || v.type === kind);
-    return [...city.venues, ...(real[city.id] ?? [])].filter(v => kind === 'all' || v.type === kind).map(v => ({
-      ...v, hereNow: v.hereNow + (hereAt === v.id ? 1 : 0),
+    if (L) return liveVenues[`${city.id}@${day}`] ?? [];
+    return [...city.venues, ...(real[city.id] ?? [])].map(v => ({
+      ...v, tonight: day === 0 ? v.tonight : undefined, hereNow: v.hereNow + (hereAt === v.id ? 1 : 0),
       goingTonight: Math.round(v.goingTonight * dayFactor(day, v.id)) + (plans[`${v.id}@${day}`] ? 1 : 0),
     }));
-  }, [hereAt, plans, city, kind, day, real, liveVenues]);
+  }, [hereAt, plans, city, day, real, liveVenues]);
+  // Upcoming events: from the database when live; in the sample data, tonight's parties.
+  const events = useMemo<EventItem[]>(() => L ? (liveEvents[city.id] ?? []) : city.venues.filter(v => v.tonight).map(v => ({ id: v.id, venueId: v.id, venue: v.name, city: city.id, title: v.tonight!.title, lineup: v.tonight!.lineup, day: api.localDay(0), time: v.tonight!.time, category: 'party', featured: v.tonight!.featured })), [liveEvents, city]);
+  const venues = useMemo<Venue[]>(() => cityAll.filter(v => kind === 'all' || (kind === 'event' ? v.type === 'event' || !!v.tonight : v.type === kind)), [cityAll, kind]);
+  const found = useMemo(() => { const t = q.trim().toLowerCase(); return t ? cityAll.filter(v => v.name.toLowerCase().includes(t)).sort((a, b) => Number(b.name.toLowerCase().startsWith(t)) - Number(a.name.toLowerCase().startsWith(t)) || a.name.localeCompare(b.name)).slice(0, 40) : []; }, [q, cityAll]);
+  const offsetOf = (iso: string) => Math.round((new Date(iso + 'T00:00:00').getTime() - new Date(api.localDay() + 'T00:00:00').getTime()) / 864e5);
+  const goTo = (cityOf: string, venueId: string, iso: string) => { const o = Math.max(0, offsetOf(iso)); if (cityOf && cityOf !== city.id && CITIES.some(c => c.id === cityOf)) goCity(cityOf); setDay(o); setLater(o > 0); setTab('explore'); setQ(''); setOpen(venueId); };
+  // My calendar: everything I said I am going to, soonest first.
+  const myPlans = useMemo(() => L ? planList : Object.keys(plans).filter(k => plans[k]).map(k => { const [id, o] = k.split('@'); const c = CITIES.find(x => x.venues.some(v => v.id === id)); return { venue_id: id, day: api.localDay(Number(o)), name: c?.venues.find(v => v.id === id)?.name ?? '', city: c?.id ?? '' }; }).sort((a, b) => a.day.localeCompare(b.day)), [planList, plans]);
   const count = (v: Venue) => later ? v.goingTonight : v.hereNow;
   const today = day === 0;
   // Friends' live spots only apply to today; other dates show who has a plan for that date (none in the sample data).
   const friendsAt = (id: string) => today ? friends.filter(f => f.venueId === id && sees(f)) : [];
   const sorted = useMemo(() => [...venues].sort((a, b) => sort === 'nearest' ? a.miles - b.miles : sort === 'friends' ? friendsAt(b.id).length - friendsAt(a.id).length || count(b) - count(a) : count(b) - count(a)), [venues, sort, later, friends, day]);
   const allVenues = L ? Object.values(liveVenues).flat() : CITIES.flatMap(c => c.venues);
+  const goCity = (id: string) => { setCityId(id); save('city', id); };
   const out = today ? friends.filter(f => f.venueId && sees(f) && (L ? venues : city.venues).some(v => v.id === f.venueId)) : [];
   const topSpot = [...venues].sort((x, y) => friendsAt(y.id).length - friendsAt(x.id).length)[0];
   const friendsOnMap = useMemo(() => { const m: Record<string, string[]> = {}; out.forEach(f => { (m[f.venueId!] ??= []).push(f.initials); }); return m; }, [friends, city, day, venues]);
-  const venue = venues.find(v => v.id === open) ?? null;
+  const venue = cityAll.find(v => v.id === open) ?? null;
   const name = (id?: string) => allVenues.find(v => v.id === id)?.name ?? '';
-  const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['afters', 'After hours']] as const;
+  const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['afters', 'After hours'], ['event', 'Events']] as const;
   const SORTS = { busiest: 'Busiest', nearest: 'Nearest', friends: 'Friends there' } as const;
   const close = () => setSheet(null);
-  const goCity = (id: string) => { setCityId(id); save('city', id); };
   // ---- Live backend sync ----
   const miles = (v: { lat: number; lng: number }) => { const dy = (v.lat - city.lat) * 69, dx = (v.lng - city.lng) * 69 * Math.cos(city.lat * Math.PI / 180); return Math.round(Math.hypot(dx, dy) * 10) / 10; };
   const STEP = { Quiet: 0, Lively: 10, Busy: 30, Packed: 70 } as const; // the database only gives a level, never a small number
@@ -113,8 +125,9 @@ export default function App() {
       if (!prof) return;
       setMe({ name: prof.display_name, handle: prof.handle ?? '' }); setGhost(prof.ghost); setShareLive(prof.share_live); setProfileVis(prof.is_public ? 'public' : 'friends'); setHours(prof.checkout_mode === 'close' ? 0 : prof.checkin_hours);
       const dayIso = api.localDay(day);
-      const [vs, fr, rq, here, pl] = await Promise.all([api.loadCity(city.id, dayIso), api.listFriends(dayIso), api.incomingRequests(), api.myCheckin(), api.myPlans()]);
-      setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: STEP[v.level], goingTonight: v.going ?? 0, tonight: day === 0 ? v.tonight : undefined })) }));
+      const [vs, fr, rq, here, pl, ev] = await Promise.all([api.loadCity(city.id, dayIso), api.listFriends(dayIso), api.incomingRequests(), api.myCheckin(), api.myPlans(), api.loadEvents(city.id)]);
+      setLiveEvents(m => ({ ...m, [city.id]: ev })); setPlanList(pl);
+      setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: STEP[v.level], goingTonight: v.going ?? 0, tonight: v.tonight })) }));
       setFriends(fr); setRequests(rq); setHereAt(here);
       const today0 = new Date(api.localDay() + 'T00:00:00').getTime();
       setPlans(Object.fromEntries(pl.map(p => [`${p.venue_id}@${Math.round((new Date(p.day + 'T00:00:00').getTime() - today0) / 864e5)}`, true])));
@@ -144,7 +157,7 @@ export default function App() {
         <div className="explore">
           <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} />
           <div className="controls">
-            <button className="search" onClick={() => setSheet('city')}>{Icon.search}<span className="grow">{city.name}</span><span className="muted" style={{ fontSize: 13 }}>Change city</span></button>
+            <div className="search">{Icon.search}<input className="grow searchin" type="search" enterKeyHint="search" aria-label={`Search places in ${city.name}`} placeholder={`Search ${city.name}`} value={q} onChange={e => setQ(e.target.value)} />{q ? <button className="citybtn" onClick={() => setQ('')}>Clear</button> : <button className="citybtn" onClick={() => setSheet('city')}>Change city</button>}</div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <div className="pill">
                 <button className="seg" aria-pressed={!later} onClick={() => { setLater(false); setDay(0); }}>Now</button>
@@ -160,10 +173,30 @@ export default function App() {
               {KINDS.map(([id, label]) => <button key={id} className="chip filter" aria-pressed={kind === id} onClick={() => setKind(id)}>{label}</button>)}
             </div>
           </div>
-          {view === 'list' ? (
+          {q.trim() ? (
+            <div className="list">
+              {found.length === 0 && <p className="muted" style={{ fontSize: 14, padding: 16 }}>No place by that name in {city.name} yet.</p>}
+              {found.map(v => (
+                <button key={v.id} className="card vrow" onClick={() => { setOpen(v.id); setQ(''); }}>
+                  <span className="row" style={{ justifyContent: 'space-between' }}><span className="col grow" style={{ gap: 3 }}><span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{v.name}</span><span className="muted" style={{ fontSize: 13 }}>{v.kind}</span></span><span style={{ fontSize: 14, fontWeight: 600, color: levelFor(count(v)) === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{levelFor(count(v))}</span></span>
+                </button>
+              ))}
+            </div>
+          ) : kind === 'event' ? (
+            <div className="list">
+              {events.length === 0 && <p className="muted" style={{ fontSize: 14, padding: 16, lineHeight: 1.5 }}>No events listed in {city.name} yet. Festivals, live DJ sets, wellness events and parties will show up here.</p>}
+              {events.map(e => (
+                <button key={e.id} className={'card vrow' + (e.featured ? ' featured' : '')} onClick={() => goTo(e.city, e.venueId, e.day)}>
+                  <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span>{e.featured && <span className="tag">Featured</span>}<span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(e.day)))} · {e.time}</span></span>
+                  <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{e.title}</span>
+                  <span className="muted" style={{ fontSize: 13 }}>{[e.venue, ...e.lineup].join(' · ')}</span>
+                </button>
+              ))}
+            </div>
+          ) : view === 'list' ? (
             <div className="list">
               <button className="sortline" onClick={() => setSort(s => s === 'busiest' ? 'nearest' : s === 'nearest' ? 'friends' : 'busiest')}>Sorted by <b>{SORTS[sort]}</b> · change</button>
-              {today && sorted.filter(v => v.tonight?.featured).map(v => (
+              {sorted.filter(v => v.tonight?.featured).map(v => (
                 <button key={'f' + v.id} className="card vrow featured" onClick={() => setOpen(v.id)}>
                   <span className="tag">Featured</span>
                   <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{v.tonight!.title}</span>
@@ -176,7 +209,7 @@ export default function App() {
                 return (
                   <button key={v.id} className="card vrow" onClick={() => setOpen(v.id)}>
                     <span className="row" style={{ justifyContent: 'space-between' }}>
-                      <span className="col grow" style={{ gap: 3 }}><span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{v.name}</span><span className="muted" style={{ fontSize: 13 }}>{v.kind} · {v.miles} mi</span>{today && v.tonight && <span style={{ fontSize: 13, fontWeight: 500 }}>{v.tonight.title} · {v.tonight.lineup[0]}{v.tonight.lineup.length > 1 ? ` +${v.tonight.lineup.length - 1}` : ''}</span>}</span>
+                      <span className="col grow" style={{ gap: 3 }}><span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{v.name}</span><span className="muted" style={{ fontSize: 13 }}>{v.kind} · {v.miles} mi</span>{v.tonight && <span style={{ fontSize: 13, fontWeight: 500 }}>{v.tonight.title} · {v.tonight.lineup[0]}{v.tonight.lineup.length > 1 ? ` +${v.tonight.lineup.length - 1}` : ''}</span>}</span>
                       <span className="col" style={{ alignItems: 'flex-end', gap: 7 }}><span style={{ fontSize: 14, fontWeight: 600, color: level === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{later ? goingLabel(count(v)) : level}</span><Meter level={level} width={84} /></span>
                     </span>
                     {fs.length > 0 && <span className="row" style={{ gap: 8, fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}><span className="row" style={{ gap: 0 }}>{fs.map((f, i) => <Avatar key={f.id} initials={f.initials} size={32} overlap={i > 0} />)}</span>{fs.map(f => f.name).join(' and ')} {fs.every(f => f.status === 'here') ? (fs.length > 1 ? 'are here' : 'is here') : `going at ${fs[0].goingAt}`}</span>}
@@ -191,6 +224,23 @@ export default function App() {
               <span className="muted">{Icon.chev}</span>
             </button>
           )}
+        </div>
+      )}
+
+      {tab === 'plans' && (
+        <div className="screen">
+          <h1 className="h1">Calendar</h1>
+          {myPlans.length === 0 && <div className="card col" style={{ padding: 20, gap: 12 }}><p style={{ fontSize: 15, lineHeight: 1.5 }}>Nothing planned yet.</p><p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>Tap "I'm going" on any spot or event and it lands here, so you can see your nights coming up.</p><button className="btn" onClick={() => { setKind('event'); setTab('explore'); }}>Browse events</button></div>}
+          {[...new Set(myPlans.map(p => p.day))].map(d => (
+            <section key={d} className="col" style={{ gap: 8 }}>
+              <h2 className="h2">{offsetOf(d) <= 0 ? 'Tonight' : offsetOf(d) === 1 ? 'Tomorrow' : new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
+              {myPlans.filter(p => p.day === d).map(p => { const e = events.find(x => x.venueId === p.venue_id && x.day === d); return (
+                <button key={p.venue_id + d} className="card vrow" onClick={() => goTo(p.city, p.venue_id, d)}>
+                  <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{e ? e.title : p.name}</span>
+                  <span className="muted" style={{ fontSize: 13 }}>{e ? `${p.name} · ${e.time}${e.lineup.length ? ' · ' + e.lineup.join(' · ') : ''}` : 'You said you are going'}</span>
+                </button>); })}
+            </section>
+          ))}
         </div>
       )}
 
@@ -272,7 +322,7 @@ export default function App() {
       )}
 
       <nav className="tabbar" aria-label="Main">
-        {([['explore', 'Explore', Icon.map], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
+        {([['explore', 'Explore', Icon.map], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
           <button key={id} className="tab" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{icon}{label}</button>
         ))}
       </nav>
@@ -288,8 +338,8 @@ export default function App() {
               <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Right now</span><span style={{ fontSize: 20, fontWeight: 600, color: level === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{level}</span><Meter level={level} /></div>
               <div className="stat"><span className="muted" style={{ fontSize: 12 }}>{today ? 'Later tonight' : dayShort(day)}</span><span style={{ fontSize: 20, fontWeight: 600 }}>{goingLabel(venue.goingTonight)}</span><span className="muted" style={{ fontSize: 12 }}>{venue.closes !== 'late' ? `Open until ${venue.closes}` : 'Plans made so far'}</span></div>
             </div>
-            {today && venue.tonight && <div className="stat" style={{ gap: 6 }}>
-              <span className="muted" style={{ fontSize: 12 }}>Tonight · {venue.tonight.time}</span>
+            {venue.tonight && <div className="stat" style={{ gap: 6 }}>
+              <span className="muted" style={{ fontSize: 12 }}>{today ? 'Tonight' : dayShort(day)} · {venue.tonight.time}</span>
               <span className="serif" style={{ fontSize: 20, fontWeight: 600 }}>{venue.tonight.title}</span>
               <span style={{ fontSize: 14, lineHeight: 1.5 }}>{venue.tonight.lineup.join(' · ')}</span>
               {venue.tonight.featured && <span className="tag" style={{ marginTop: 2 }}>Featured</span>}

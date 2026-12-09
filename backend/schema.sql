@@ -47,7 +47,7 @@ create table reports (
 create table venues (
   id text primary key,
   name text not null,
-  type text not null check (type in ('bar', 'club', 'afters')),
+  type text not null check (type in ('bar', 'club', 'afters', 'event')),  -- 'event' = a location that only exists for events (festival grounds, a park, a studio)
   city text not null,
   lat double precision not null,
   lng double precision not null,
@@ -67,7 +67,8 @@ create table events (
   starts_at timestamptz not null,
   ends_at timestamptz not null,
   featured boolean not null default false,   -- paid placement: labeled in the app, never affects crowd levels
-  ticket_url text
+  ticket_url text,
+  category text not null default 'party' check (category in ('party', 'dj', 'festival', 'wellness', 'live', 'other'))
 );
 create index events_venue_time on events (venue_id, starts_at);
 

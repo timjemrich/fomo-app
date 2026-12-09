@@ -113,3 +113,15 @@ html, body, #root { height: 100dvh; }
 .maplibregl-ctrl-attrib.maplibregl-compact-show { background: var(--surface); padding: 3px 26px 3px 8px; border-radius: 12px; color: var(--muted); }
 .maplibregl-ctrl-attrib-button { width: 22px; height: 22px; background-size: 18px; background-position: center; background-color: transparent; opacity: .4; }
 .maplibregl-ctrl-attrib.maplibregl-compact-show .maplibregl-ctrl-attrib-button { opacity: .7; }
+
+.map.near .pin.dot .tagline { padding: 4px 10px 4px 4px; }
+.map.near .pin.dot .txt { display: flex; }
+.map.near .pin.dot .txt small { display: none; }
+.map.near .pin.dot b { font-size: 12px; }
+
+.tabbar { grid-template-columns: repeat(4, 1fr); padding-left: 12px; padding-right: 12px; }
+div.search { padding-right: 8px; }
+.searchin { border: 0; outline: 0; background: transparent; font: inherit; font-size: 16px; color: var(--text); min-width: 0; height: 100%; -webkit-appearance: none; appearance: none; }
+.searchin::placeholder { color: var(--text); opacity: 1; }
+.searchin::-webkit-search-cancel-button { display: none; }
+.citybtn { border: 0; background: none; color: var(--muted); font-size: 13px; height: 44px; padding: 0 10px; flex-shrink: 0; white-space: nowrap; }
