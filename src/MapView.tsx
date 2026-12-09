@@ -26,6 +26,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
+  const layout = useRef<() => void>(() => {});
   const pick = useRef(onPick); pick.current = onPick;
 
   useEffect(() => {
@@ -36,9 +37,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
       // The map credit starts closed; it opens only when someone taps the small "i".
       const shut = () => { const c = el.current?.querySelector('.maplibregl-ctrl-attrib'); c?.classList.remove('maplibregl-compact-show'); c?.removeAttribute('open'); };
       shut(); m.once('load', shut); m.once('idle', shut);
-      // With every real venue on the map, quiet spots show as icons until you zoom in; then their names appear.
-      const near = () => el.current?.classList.toggle('near', m.getZoom() >= 14.2);
-      near(); m.on('zoom', near);
+      let raf = 0; m.on('move', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; layout.current(); }); });
     } catch { return; } // no WebGL: the list view still works
     map.current = m;
     // If the base map cannot load (offline, blocked), fall back to a plain ground so the glow and venues still show.
@@ -78,11 +77,12 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
         m.addLayer({ id: 'crowd-core', type: 'circle', source: 'crowd', filter: ['>', ['get', 'step'], 1], paint: { 'circle-color': `rgb(${glowRgb})`, 'circle-blur': 1, 'circle-opacity': 0.55, 'circle-radius': ['interpolate', ['linear'], ['get', 'step'], 2, 26, 3, 42, 4, 58] } });
       }
       markers.current.forEach(k => k.remove());
+      const items: { el: HTMLElement; ll: [number, number]; score: number; active: boolean; w: number; h: number }[] = [];
       markers.current = venues.map(v => {
         const count = later ? v.goingTonight : v.hereNow;
         const level = levelFor(count);
         const b = document.createElement('button');
-        b.className = 'pin' + (level === 'Quiet' ? ' quiet' : '') + (v.id.startsWith('osm') && level === 'Quiet' ? ' dot' : '');
+        b.className = 'pin hide' + (level === 'Quiet' ? ' quiet' : '');
         b.setAttribute('aria-label', v.name);
         b.innerHTML = '<span class="who"></span><span class="tagline"><span class="ic">' + TYPE_ICON[v.type] + '</span><span class="txt"><b></b><small></small></span></span>';
         // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.
@@ -91,8 +91,32 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
         b.querySelector('b')!.textContent = v.name;
         b.querySelector('small')!.textContent = later ? goingLabel(count) : level;
         b.onclick = () => pick.current(v.id);
+        // What earns a place on a crowded map: how busy it is, friends there, an event that night, then clubs.
+        const nf = (friendsAt[v.id] ?? []).length;
+        items.push({ el: b, ll: [v.lng, v.lat], active: level !== 'Quiet' || nf > 0, w: Math.min(240, 62 + v.name.length * 7.4), h: nf ? 88 : 46,
+          score: levelStep(level) * 100 + count + nf * 60 + (v.tonight ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) });
         return new maplibregl.Marker({ element: b }).setLngLat([v.lng, v.lat]).addTo(m);
       });
+      items.sort((a, b) => b.score - a.score);
+      // Zoomed out, only the spots that matter most show. Zooming in reveals the rest: names where there is room, icons where there is not.
+      layout.current = () => {
+        const z = m.getZoom(), W = el.current?.clientWidth ?? 0, H = el.current?.clientHeight ?? 0;
+        const cap = z < 12.4 ? 10 : z < 13.1 ? 22 : z < 13.8 ? 45 : z < 14.5 ? 90 : 9999;   // quiet spots allowed at this zoom
+        const placed: number[][] = [[0, 0, W, 272]]; let quiet = 0;   // the search bar and filters cover the top of the map
+        const free = (b: number[]) => !placed.some(q => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
+        for (const it of items) {
+          const p = m.project(it.ll);
+          let mode = 'hide';
+          if (p.x > -30 && p.x < W + 30 && p.y > -30 && p.y < H + 30 && (it.active || quiet < cap)) {
+            const full = [p.x - it.w / 2, p.y - it.h / 2, p.x + it.w / 2, p.y + it.h / 2], dot = [p.x - 17, p.y - 17, p.x + 17, p.y + 17];
+            if ((it.active || z >= 13.4) && free(full)) { placed.push(full); mode = 'full'; }
+            else if (free(dot) || it.active) { placed.push(dot); mode = 'dot'; }
+            if (mode !== 'hide' && !it.active) quiet++;
+          }
+          it.el.classList.toggle('hide', mode === 'hide'); it.el.classList.toggle('dot', mode === 'dot');
+        }
+      };
+      layout.current();
     };
     const safe = () => { try { draw(); } catch { /* style swapped mid-draw; the next styledata redraws */ } };
     if (m.isStyleLoaded()) safe();
