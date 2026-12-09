@@ -129,6 +129,16 @@ ok('can request a table', !(await fails(`insert into table_requests (user_id, ve
 ok('can log a ticket tap', !(await fails(`insert into ticket_clicks (user_id, event_id) select auth.uid(), id from events limit 1`)));
 ok('cannot read reports', await fails(`select * from reports`));
 
+// 11b. Drawing entries: each place checked into on a night is one entry, repeats at the same place do not add more, and nobody can add entries by hand.
+await as(1);
+const before = (await q(`select count(*)::int as n from checkin_nights where user_id = auth.uid()`))[0].n;
+await db.exec(`select check_in('v2'); select check_in('v2'); select check_in('v1'); select check_in('v2');`);
+const after = (await q(`select count(*)::int as n, count(distinct venue_id)::int as v from checkin_nights where user_id = auth.uid()`))[0];
+ok('one entry per place per night, repeats ignored', after.n === after.v && after.n === 2 && before <= 2);
+ok('cannot add an entry by hand', await fails(`insert into checkin_nights values (auth.uid(), current_date - 3, 'v1')`));
+await as(2);
+ok("cannot see someone else's entries", (await q(`select count(*)::int as n from checkin_nights where user_id <> auth.uid()`))[0].n === 0);
+
 // 12. Someone who is not signed in gets nothing.
 await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); set role anon;`);
 ok('not signed in: cannot read venues', await fails(`select * from venues`));

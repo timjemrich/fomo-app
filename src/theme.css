@@ -120,3 +120,23 @@ div.search { padding-right: 8px; }
 .searchin::placeholder { color: var(--text); opacity: 1; }
 .searchin::-webkit-search-cancel-button { display: none; }
 .citybtn { border: 0; background: none; color: var(--muted); font-size: 13px; height: 44px; padding: 0 10px; flex-shrink: 0; white-space: nowrap; }
+/* Drawing entries: the one place the app turns the colour up. Warm honey, no sparkle. */
+.entries { text-align: left; width: 100%; border: 1px solid #E3B764; border-radius: 22px; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px; color: #26241D;
+  background: radial-gradient(circle at 88% -10%, rgba(255,255,255,.55) 0, rgba(255,255,255,0) 45%), linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); box-shadow: 0 6px 18px rgba(224,168,72,.28); transition: transform .12s ease; }
+.entries:active { transform: scale(.985); }
+.entries .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; opacity: .72; }
+.entries .big { font-size: 52px; font-weight: 600; line-height: 1; letter-spacing: -1.5px; }
+.entries .soon { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 5px 9px; border-radius: 10px; background: rgba(38,36,29,.1); white-space: nowrap; }
+.pips { display: grid; grid-template-columns: repeat(15, 1fr); gap: 5px; }
+.pips span { height: 9px; border-radius: 5px; background: rgba(38,36,29,.14); transition: background .3s ease; }
+.pips span.on { background: #26241D; }
+.stat .pips span.on { background: var(--crowd); }
+.balance { position: absolute; right: 16px; bottom: 16px; z-index: 3; width: 60px; height: 60px; padding: 0; border-radius: 50%; border: 1px solid #E3B764; color: #26241D; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+  background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); box-shadow: 0 4px 14px rgba(224,168,72,.4); transition: transform .12s ease; }
+.balance:active { transform: scale(.95); }
+.balance { width: 64px; height: 64px; }
+.balance svg { width: 44px; height: 30px; }
+.balance b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--serif); font-size: 17px; font-weight: 600; line-height: 1; }
+.balance.up { bottom: 96px; }
+.maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib.maplibregl-compact { margin: 0 0 6px 12px; }
+.maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib.maplibregl-compact-show { padding: 3px 8px 3px 26px; }

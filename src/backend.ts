@@ -89,6 +89,8 @@ export const logTicketClick = async (eventId: number) => { const id = await myId
 
 // --- Reads the screens need ---
 export const localDay = (offset = 0) => { const d = new Date(Date.now() + offset * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// My entries in this month's drawing: one per place per night, recorded by the database at check-in.
+export const entriesThisMonth = async () => { const id = await myId(); if (!id) return 0; const r = await need().from('checkin_nights').select('day', { count: 'exact', head: true }).eq('user_id', id).gte('day', localDay().slice(0, 8) + '01'); if (r.error) throw new Error(r.error.message); return r.count ?? 0; };
 export const myCheckin = async () => { const id = await myId(); if (!id) return null; const r = check(await need().from('checkins').select('venue_id, expires_at').eq('user_id', id).maybeSingle()) as { venue_id: string; expires_at: string } | null; return r && new Date(r.expires_at) > new Date() ? r.venue_id : null; };
 export const myPlans = async () => { const id = await myId(); if (!id) return []; return (check(await need().from('plans').select('venue_id, day, venues(name, city)').eq('user_id', id).gte('day', localDay()).order('day')) as unknown as { venue_id: string; day: string; venues: { name: string; city: string } | null }[]).map(p => ({ venue_id: p.venue_id, day: p.day, name: p.venues?.name ?? '', city: p.venues?.city ?? '' })); };
 export const findProfile = async (handle: string) => (check(await need().rpc('find_profile', { p_handle: handle.trim().replace(/^@/, '') })) as { id: string; display_name: string; handle: string }[])[0] ?? null;

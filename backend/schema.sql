@@ -89,6 +89,16 @@ create table plans (
 );
 create index plans_venue_day on plans (venue_id, day);
 
+-- One row per person, per place, per night, written when they check in. Each row is one entry in that month's drawing (capped at 30 in the app).
+-- A night runs until 6 AM local time, so a 1 AM check-in counts toward the evening it belongs to.
+create table checkin_nights (
+  user_id uuid not null references profiles on delete cascade,
+  day date not null,
+  venue_id text references venues on delete set null,
+  unique (user_id, day, venue_id)
+);
+create index checkin_nights_user_day on checkin_nights (user_id, day);
+
 create table table_requests (
   id bigint generated always as identity primary key,
   user_id uuid not null references profiles on delete cascade,
@@ -174,6 +184,9 @@ language sql security definer set search_path = public as $$
   from profiles pr, venues v
   where pr.id = auth.uid() and v.id = p_venue
   on conflict (user_id) do update set venue_id = excluded.venue_id, started_at = now(), expires_at = excluded.expires_at;
+  insert into checkin_nights (user_id, day, venue_id)
+  select auth.uid(), ((now() at time zone v.tz) - interval '6 hours')::date, v.id from venues v, profiles pr where v.id = p_venue and pr.id = auth.uid()
+  on conflict (user_id, day, venue_id) do nothing;
 $$;
 
 -- Look someone up by exact username to send a request. Returns only name and username.
@@ -224,6 +237,7 @@ alter table checkins enable row level security;
 alter table plans enable row level security;
 alter table table_requests enable row level security;
 alter table ticket_clicks enable row level security;
+alter table checkin_nights enable row level security;
 
 create policy profiles_read on profiles for select using (id = auth.uid() or are_friends(auth.uid(), id) or (is_public and not is_blocked(auth.uid(), id)));
 create policy profiles_insert on profiles for insert with check (id = auth.uid());
@@ -241,6 +255,8 @@ create policy venues_read on venues for select using (true);
 create policy events_read on events for select using (true);
 
 create policy checkins_own on checkins for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+-- Read-only for the person themselves; rows are written only by check_in(), so a night cannot be added by hand.
+create policy checkin_nights_own on checkin_nights for select using (user_id = auth.uid());
 create policy plans_own on plans for all using (user_id = auth.uid()) with check (user_id = auth.uid());
 create policy table_requests_own on table_requests for all using (user_id = auth.uid()) with check (user_id = auth.uid());
 create policy ticket_clicks_insert on ticket_clicks for insert with check (user_id = auth.uid());
@@ -257,6 +273,7 @@ grant select on venues, events to authenticated;
 grant select, insert, update, delete on checkins, plans to authenticated;
 grant select, insert, delete on table_requests to authenticated;
 grant insert on ticket_clicks to authenticated;
+grant select on checkin_nights to authenticated;
 
 revoke execute on all functions in schema public from public, anon;
 grant execute on function is_blocked(uuid, uuid), are_friends(uuid, uuid), are_close_friends(uuid, uuid),

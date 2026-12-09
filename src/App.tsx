@@ -7,7 +7,7 @@ import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, l
 
 type Tab = 'explore' | 'plans' | 'friends' | 'you';
 type Kind = 'all' | 'bar' | 'club' | 'afters' | 'event';
-type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'tickets' | 'table' | 'table-sent' | { friend: Friend };
+type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'tickets' | 'table' | 'table-sent' | 'drawing' | { friend: Friend };
 const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive'];
 const load = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : d; } catch { return d; } };
 const save = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
@@ -61,6 +61,8 @@ export default function App() {
   const [hasProfile, setHasProfile] = useState<boolean | null>(L ? null : true);
   const [liveVenues, setLiveVenues] = useState<Record<string, Venue[]>>({});
   const [err, setErr] = useState('');
+  const [liveNights, setLiveNights] = useState(0);
+  const [nightDays, setNightDays] = useState<string[]>(() => load('entries', []));   // sample mode: "day|venue" I checked in at
   const [q, setQ] = useState('');                                        // venue search text
   const [liveEvents, setLiveEvents] = useState<Record<string, EventItem[]>>({});
   const [planList, setPlanList] = useState<{ venue_id: string; day: string; name: string; city: string }[]>([]);
@@ -98,6 +100,9 @@ export default function App() {
   const goTo = (cityOf: string, venueId: string, iso: string) => { const o = Math.max(0, offsetOf(iso)); if (cityOf && cityOf !== city.id && CITIES.some(c => c.id === cityOf)) goCity(cityOf); setDay(o); setLater(o > 0); setTab('explore'); setQ(''); setOpen(venueId); };
   // My calendar: everything I said I am going to, soonest first.
   const myPlans = useMemo(() => L ? planList : Object.keys(plans).filter(k => plans[k]).map(k => { const [id, o] = k.split('@'); const c = CITIES.find(x => x.venues.some(v => v.id === id)); return { venue_id: id, day: api.localDay(Number(o)), name: c?.venues.find(v => v.id === id)?.name ?? '', city: c?.id ?? '' }; }).sort((a, b) => a.day.localeCompare(b.day)), [planList, plans]);
+  const MAX_ENTRIES = 30;
+  const month = new Date().toLocaleDateString('en-US', { month: 'long' });
+  const entries = Math.min(MAX_ENTRIES, L ? liveNights : nightDays.filter(d => d.slice(0, 7) === api.localDay().slice(0, 7)).length);
   const count = (v: Venue) => later ? v.goingTonight : v.hereNow;
   const today = day === 0;
   // Friends' live spots only apply to today; other dates show who has a plan for that date (none in the sample data).
@@ -125,7 +130,8 @@ export default function App() {
       if (!prof) return;
       setMe({ name: prof.display_name, handle: prof.handle ?? '' }); setGhost(prof.ghost); setShareLive(prof.share_live); setProfileVis(prof.is_public ? 'public' : 'friends'); setHours(prof.checkout_mode === 'close' ? 0 : prof.checkin_hours);
       const dayIso = api.localDay(day);
-      const [vs, fr, rq, here, pl, ev] = await Promise.all([api.loadCity(city.id, dayIso), api.listFriends(dayIso), api.incomingRequests(), api.myCheckin(), api.myPlans(), api.loadEvents(city.id)]);
+      const [vs, fr, rq, here, pl, ev, nm] = await Promise.all([api.loadCity(city.id, dayIso), api.listFriends(dayIso), api.incomingRequests(), api.myCheckin(), api.myPlans(), api.loadEvents(city.id), api.entriesThisMonth()]);
+      setLiveNights(nm);
       setLiveEvents(m => ({ ...m, [city.id]: ev })); setPlanList(pl);
       setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: STEP[v.level], goingTonight: v.going ?? 0, tonight: v.tonight })) }));
       setFriends(fr); setRequests(rq); setHereAt(here);
@@ -143,7 +149,7 @@ export default function App() {
     tap();
     if (L) { run(() => hereAt === v.id ? api.leave() : api.checkIn(v.id)); if (hereAt === v.id) return; }
     else if (hereAt === v.id) { setHereAt(null); return; }
-    if (!L) setHereAt(v.id);
+    if (!L) { setHereAt(v.id); setNightDays(d => { const t = api.localDay() + '|' + v.id; const next = d.includes(t) ? d : [...d, t]; save('entries', next); return next; }); }
     const line = `${v.name} · ${city.name} · ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
     setNights(n => { const next = [line, ...n.filter(x => x !== line)].slice(0, 30); save('nights', next); return next; });
   };
@@ -217,7 +223,9 @@ export default function App() {
                 );
               })}
             </div>
-          ) : out.length > 0 && topSpot && (
+          ) : null}
+          {!q.trim() && kind !== 'event' && view === 'map' && <button className={'balance' + (out.length > 0 && topSpot ? ' up' : '')} onClick={() => setSheet('drawing')} aria-label={`${entries} entries in the ${month} drawing`}><svg aria-hidden="true" width="44" height="30" viewBox="0 0 44 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M5 2h34a3 3 0 0 1 3 3v5.500a4.500 4.500 0 0 0 0 9V25a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-5.500a4.500 4.500 0 0 0 0-9V5a3 3 0 0 1 3-3z" /></svg><b>{entries}</b></button>}
+          {!q.trim() && kind !== 'event' && view === 'map' && out.length > 0 && topSpot && (
             <button className="card friends-card" onClick={() => setTab('friends')}>
               <span className="row" style={{ gap: 0 }}>{out.slice(0, 3).map((f, i) => <Avatar key={f.id} initials={f.initials} overlap={i > 0} />)}</span>
               <span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>{out.length} friend{out.length > 1 ? 's are' : ' is'} out</span><span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>{friendsAt(topSpot.id).length} at {topSpot.name}</span></span>
@@ -299,6 +307,14 @@ export default function App() {
             <span className="col grow" style={{ gap: 2 }}><span className="serif" style={{ fontSize: 22, fontWeight: 600 }}>{me.name || 'Add your name'}</span><span className="muted" style={{ fontSize: 14 }}>{me.handle ? '@' + me.handle : 'Choose a username'} · {friends.length} friends</span></span>
             <span className="muted" style={{ fontSize: 14 }}>Edit</span>
           </button>
+          <button className="entries" onClick={() => setSheet('drawing')} aria-label={`${entries} of ${MAX_ENTRIES} entries in the ${month} drawing. How it works`}>
+            <span className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
+              <span className="col" style={{ gap: 2 }}><span className="eyebrow">{month} drawing</span><span className="row" style={{ gap: 10, alignItems: 'baseline' }}><span className="serif big">{entries}</span><span style={{ fontSize: 16, fontWeight: 600 }}>{entries === 1 ? 'entry' : 'entries'}</span></span></span>
+              <span className="soon">Opening soon</span>
+            </span>
+            <span className="pips" aria-hidden="true">{Array.from({ length: MAX_ENTRIES }, (_, i) => <span key={i} className={i < entries ? 'on' : ''} />)}</span>
+            <span style={{ fontSize: 13, lineHeight: 1.5, fontWeight: 500 }}>{entries >= MAX_ENTRIES ? `Maxed out for ${month}. See you out there.` : entries === 0 ? 'Every check-in is an entry. Your first one is a tap away.' : `Every check-in is an entry. ${MAX_ENTRIES - entries} more to max out.`}</span>
+          </button>
           <button className="btn ghost" onClick={() => setSheet('my-profile')}>See my profile as friends see it</button>
           <section className="card col" style={{ gap: 12, padding: 18 }}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -361,6 +377,19 @@ export default function App() {
           </div>
         </>);
       })()}
+
+      {sheet === 'drawing' && <Sheet title={`${month} drawing`} sub="Go out, check in, and you are in the running. The first drawing opens soon." onClose={close}>
+        <div className="stat" style={{ gap: 10 }}>
+          <span className="row" style={{ gap: 10, alignItems: 'baseline' }}><span className="serif" style={{ fontSize: 40, fontWeight: 600, lineHeight: 1 }}>{entries}</span><span style={{ fontSize: 15, fontWeight: 600 }}>of {MAX_ENTRIES} entries this month</span></span>
+          <span className="pips" aria-hidden="true">{Array.from({ length: MAX_ENTRIES }, (_, i) => <span key={i} className={i < entries ? 'on' : ''} />)}</span>
+        </div>
+        <div className="col" style={{ gap: 12, fontSize: 15, lineHeight: 1.5 }}>
+          <p><b>One check-in, one entry.</b> Each place you check in at on a night out counts once.</p>
+          <p><b>Up to {MAX_ENTRIES} a month.</b> Entries reset on the first.</p>
+          <p><b>Free to enter.</b> No purchase is ever needed. Prize and official rules will be posted here before the first drawing.</p>
+        </div>
+        <button className="btn" onClick={close}>Got it</button>
+      </Sheet>}
 
       {sheet === 'city' && <Sheet title="Where to?" sub="See what is happening anywhere, tonight or on a date you pick." onClose={close}>
         <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>

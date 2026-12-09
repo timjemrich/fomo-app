@@ -33,7 +33,9 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
     if (!el.current) return;
     let m: maplibregl.Map;
     try {
-      m = new maplibregl.Map({ container: el.current, style: dark ? STYLE.dark : STYLE.light, bounds: boundsOf(city), fitBoundsOptions: { padding: PAD, maxZoom: 14.5 }, attributionControl: { compact: true, customAttribution: '© OpenStreetMap contributors' } });
+      m = new maplibregl.Map({ container: el.current, style: dark ? STYLE.dark : STYLE.light, bounds: boundsOf(city), fitBoundsOptions: { padding: PAD, maxZoom: 14.5 }, attributionControl: false });
+      // The map credit sits bottom-left so the entries circle can have the bottom-right corner.
+      m.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '© OpenStreetMap contributors' }), 'bottom-left');
       // The map credit starts closed; it opens only when someone taps the small "i".
       const shut = () => { const c = el.current?.querySelector('.maplibregl-ctrl-attrib'); c?.classList.remove('maplibregl-compact-show'); c?.removeAttribute('open'); };
       shut(); m.once('load', shut); m.once('idle', shut);
