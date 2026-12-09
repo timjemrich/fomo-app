@@ -10,6 +10,7 @@ const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'h
 // Frame every venue in the city, leaving room for the controls on top and the friends card below.
 const PAD = { top: 215, bottom: 130, left: 80, right: 80 };
 function boundsOf(c: City): [[number, number], [number, number]] {
+  if (!c.venues.length) { const d = 0.35 / Math.pow(2, c.zoom - 11); return [[c.lng - d, c.lat - d * 0.8], [c.lng + d, c.lat + d * 0.8]]; }
   const lng = c.venues.map(v => v.lng), lat = c.venues.map(v => v.lat);
   return [[Math.min(...lng), Math.min(...lat)], [Math.max(...lng), Math.max(...lat)]];
 }
@@ -79,25 +80,30 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
         m.addLayer({ id: 'crowd-core', type: 'circle', source: 'crowd', filter: ['>', ['get', 'step'], 1], paint: { 'circle-color': `rgb(${glowRgb})`, 'circle-blur': 1, 'circle-opacity': 0.55, 'circle-radius': ['interpolate', ['linear'], ['get', 'step'], 2, 26, 3, 42, 4, 58] } });
       }
       markers.current.forEach(k => k.remove());
-      const items: { el: HTMLElement; ll: [number, number]; score: number; active: boolean; w: number; h: number }[] = [];
-      markers.current = venues.map(v => {
+      // A big city has thousands of venues, so a pin is only built when it is actually going to be shown.
+      const items: { v: Venue; el: HTMLElement | null; mk: maplibregl.Marker | null; ll: [number, number]; score: number; active: boolean; w: number; h: number }[] = [];
+      const build = (v: Venue) => {
         const count = later ? v.goingTonight : v.hereNow;
         const level = levelFor(count);
         const b = document.createElement('button');
-        b.className = 'pin hide' + (level === 'Quiet' ? ' quiet' : '');
+        b.className = 'pin' + (level === 'Quiet' ? ' quiet' : '');
         b.setAttribute('aria-label', v.name);
-        b.innerHTML = '<span class="who"></span><span class="tagline"><span class="ic">' + TYPE_ICON[v.type] + '</span><span class="txt"><b></b><small></small></span></span>';
+        b.innerHTML = '<span class="who"></span><span class="tagline"><span class="ic">' + (v.tonight ? TYPE_ICON.event : TYPE_ICON[v.type]) + '</span><span class="txt"><b></b><small></small></span></span>';
         // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.
         const who = b.querySelector('.who')!;
         (friendsAt[v.id] ?? []).forEach(initials => { const a = document.createElement('span'); a.className = 'avatar'; a.textContent = initials; who.appendChild(a); });
         b.querySelector('b')!.textContent = v.name;
         b.querySelector('small')!.textContent = later ? goingLabel(count) : level;
         b.onclick = () => pick.current(v.id);
+        return b;
+      };
+      markers.current = [];
+      venues.forEach(v => {
+        const count = later ? v.goingTonight : v.hereNow; const level = levelFor(count);
         // What earns a place on a crowded map: how busy it is, friends there, an event that night, then clubs.
         const nf = (friendsAt[v.id] ?? []).length;
-        items.push({ el: b, ll: [v.lng, v.lat], active: level !== 'Quiet' || nf > 0, w: Math.min(240, 62 + v.name.length * 7.4), h: nf ? 88 : 46,
+        items.push({ v, el: null, mk: null, ll: [v.lng, v.lat], active: level !== 'Quiet' || nf > 0, w: Math.min(240, 62 + v.name.length * 7.4), h: nf ? 88 : 46,
           score: levelStep(level) * 100 + count + nf * 60 + (v.tonight ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) });
-        return new maplibregl.Marker({ element: b }).setLngLat([v.lng, v.lat]).addTo(m);
       });
       items.sort((a, b) => b.score - a.score);
       // Zoomed out, only the spots that matter most show. Zooming in reveals the rest: names where there is room, icons where there is not.
@@ -115,7 +121,10 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
             else if (free(dot) || it.active) { placed.push(dot); mode = 'dot'; }
             if (mode !== 'hide' && !it.active) quiet++;
           }
-          it.el.classList.toggle('hide', mode === 'hide'); it.el.classList.toggle('dot', mode === 'dot');
+          if (mode === 'hide') { if (it.mk) { it.mk.remove(); it.mk = null; } continue; }
+          if (!it.el) it.el = build(it.v);
+          if (!it.mk) { it.mk = new maplibregl.Marker({ element: it.el }).setLngLat(it.ll).addTo(m); markers.current.push(it.mk); }
+          it.el.classList.toggle('dot', mode === 'dot');
         }
       };
       layout.current();

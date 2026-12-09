@@ -34,27 +34,42 @@ export const createMe = async (p: { display_name: string; handle: string; confir
 export const saveMe = async (patch: Partial<Me>) => { const id = await myId(); if (id) check(await need().from('profiles').update(patch).eq('id', id)); };
 
 const stampDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const dayOfStamp = (s: string) => stampDay(new Date(s));
+// Event times are shown in the city's own clock, not the phone's: a 9 PM show in Denver reads 9 PM from anywhere.
+const TZ: Record<string, string> = { la: 'America/Los_Angeles', austin: 'America/Chicago', nola: 'America/Chicago', denver: 'America/Denver', phoenix: 'America/Phoenix', scottsdale: 'America/Phoenix' };
+const tzOf = (city: string) => TZ[city] ?? 'America/New_York';
+const dayOfStamp = (s: string, city = '') => city ? new Intl.DateTimeFormat('en-CA', { timeZone: tzOf(city), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(s)) : stampDay(new Date(s));
+const clock = (s: string, city: string, minutes = true) => new Date(s).toLocaleTimeString('en-US', { timeZone: tzOf(city), hour: 'numeric', ...(minutes ? { minute: '2-digit' } : {}) });
+// Every venue in a city, fetched once in pages of 1,000 (the most the server returns at a time) and kept for the session.
+const venueCache = new Map<string, unknown[]>();
+async function allVenues(city: string): Promise<unknown[]> {
+  const hit = venueCache.get(city); if (hit) return hit;
+  const all: unknown[] = [];
+  for (let from = 0; from < 20000; from += 1000) {
+    const page = check(await need().from('venues').select('*').eq('city', city).order('id').range(from, from + 999)) as unknown[];
+    all.push(...page); if (page.length < 1000) break;
+  }
+  venueCache.set(city, all); return all;
+}
 // Upcoming events in one city, soonest first.
 export async function loadEvents(city: string): Promise<EventItem[]> {
   const rows = check(await need().from('events').select('id, venue_id, title, lineup, starts_at, ends_at, featured, category, venues!inner(name, city)').eq('venues.city', city).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)) as unknown as { id: number; venue_id: string; title: string; lineup: string[]; starts_at: string; featured: boolean; category: string | null; venues: { name: string; city: string } }[];
-  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup, day: dayOfStamp(e.starts_at), time: new Date(e.starts_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }), category: e.category ?? 'party', featured: e.featured }));
+  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup, day: dayOfStamp(e.starts_at, e.venues.city), time: clock(e.starts_at, e.venues.city), category: e.category ?? 'party', featured: e.featured }));
 }
 // Venues with crowd levels for one city and day. Numbers below the minimum crowd never leave the database.
 export async function loadCity(city: string, day = today()): Promise<(Venue & { level: Level; going: number | null })[]> {
   const c = need();
   const [venues, crowd, events] = await Promise.all([
-    c.from('venues').select('*').eq('city', city),
+    allVenues(city),
     c.rpc('crowd_for_city', { p_city: city, p_day: day }),
     c.from('events').select('*, venues!inner(city)').eq('venues.city', city).gte('ends_at', new Date().toISOString()),
   ]);
   const levels = new Map((check(crowd) as { venue_id: string; level: Level; going: number | null }[]).map(r => [r.venue_id, r]));
   const parties = new Map<string, Party>();
   for (const e of check(events) as { venue_id: string; title: string; lineup: string[]; starts_at: string; ends_at: string; featured: boolean; ticket_url: string | null }[]) {
-    const t = (s: string) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric' });
-    if (dayOfStamp(e.starts_at) === day && !parties.has(e.venue_id)) parties.set(e.venue_id, { title: e.title, lineup: e.lineup, time: `${t(e.starts_at)} to ${t(e.ends_at)}`, featured: e.featured, tickets: !!e.ticket_url });
+    const t = (s: string) => clock(s, city, new Date(s).getMinutes() !== 0);
+    if (dayOfStamp(e.starts_at, city) === day && !parties.has(e.venue_id)) parties.set(e.venue_id, { title: e.title, lineup: e.lineup, time: `${t(e.starts_at)} to ${t(e.ends_at)}`, featured: e.featured, tickets: !!e.ticket_url });
   }
-  return (check(venues) as { id: string; name: string; type: VenueType; lat: number; lng: number; takes_tables: boolean; closing_time: string | null }[]).map(v => {
+  return (venues as { id: string; name: string; type: VenueType; lat: number; lng: number; takes_tables: boolean; closing_time: string | null }[]).map(v => {
     const l = levels.get(v.id);
     return { id: v.id, name: v.name, type: v.type, kind: v.type === 'club' ? 'Club' : v.type === 'afters' ? 'After hours' : v.type === 'event' ? 'Event' : 'Bar', miles: 0, lat: v.lat, lng: v.lng,
       hereNow: 0, goingTonight: l?.going ?? 0, closes: v.closing_time ? v.closing_time.slice(0, 5) : 'late', tables: v.takes_tables, tonight: parties.get(v.id), level: l?.level ?? 'Quiet', going: l?.going ?? null };
@@ -64,7 +79,12 @@ export async function loadCity(city: string, day = today()): Promise<(Venue & { 
 // Friends' whereabouts, by venue only. The database applies close-friend, ghost and block rules.
 export const friendsOut = async (day = today()) => check(await need().rpc('friends_out', { p_day: day })) as { friend_id: string; display_name: string; venue_id: string; status: 'here' | 'going' }[];
 
-export const checkIn = async (venueId: string) => { check(await need().rpc('check_in', { p_venue: venueId })); };
+// Checks me in. A position is optional: with one at the venue the check-in is verified right away. Returns whether it is verified.
+export const checkIn = async (venueId: string, at?: { lat: number; lng: number }) => check(await need().rpc('check_in', { p_venue: venueId, p_lat: at?.lat ?? null, p_lng: at?.lng ?? null })) as boolean;
+// Confirms my current check-in if this position is at its venue. Returns whether it is now verified.
+export const verifyCheckin = async (at: { lat: number; lng: number }) => check(await need().rpc('verify_checkin', { p_lat: at.lat, p_lng: at.lng })) as boolean;
+// Permanently deletes my account and everything tied to it.
+export const deleteMe = async () => { check(await need().rpc('delete_me')); };
 export const leave = async () => { const id = await myId(); if (id) check(await need().from('checkins').delete().eq('user_id', id)); };
 export const setPlan = async (venueId: string, day: string, going: boolean) => {
   const id = await myId(); if (!id) return;
@@ -91,7 +111,7 @@ export const logTicketClick = async (eventId: number) => { const id = await myId
 export const localDay = (offset = 0) => { const d = new Date(Date.now() + offset * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 // My entries in this month's drawing: one per place per night, recorded by the database at check-in.
 export const entriesThisMonth = async () => { const id = await myId(); if (!id) return 0; const r = await need().from('checkin_nights').select('day', { count: 'exact', head: true }).eq('user_id', id).gte('day', localDay().slice(0, 8) + '01'); if (r.error) throw new Error(r.error.message); return r.count ?? 0; };
-export const myCheckin = async () => { const id = await myId(); if (!id) return null; const r = check(await need().from('checkins').select('venue_id, expires_at').eq('user_id', id).maybeSingle()) as { venue_id: string; expires_at: string } | null; return r && new Date(r.expires_at) > new Date() ? r.venue_id : null; };
+export const myCheckin = async () => { const id = await myId(); if (!id) return null; const r = check(await need().from('checkins').select('venue_id, expires_at, verified').eq('user_id', id).maybeSingle()) as { venue_id: string; expires_at: string; verified: boolean } | null; return r && new Date(r.expires_at) > new Date() ? { venueId: r.venue_id, verified: r.verified } : null; };
 export const myPlans = async () => { const id = await myId(); if (!id) return []; return (check(await need().from('plans').select('venue_id, day, venues(name, city)').eq('user_id', id).gte('day', localDay()).order('day')) as unknown as { venue_id: string; day: string; venues: { name: string; city: string } | null }[]).map(p => ({ venue_id: p.venue_id, day: p.day, name: p.venues?.name ?? '', city: p.venues?.city ?? '' })); };
 export const findProfile = async (handle: string) => (check(await need().rpc('find_profile', { p_handle: handle.trim().replace(/^@/, '') })) as { id: string; display_name: string; handle: string }[])[0] ?? null;
 const initials = (n: string) => n.trim().slice(0, 2).toUpperCase() || '??';

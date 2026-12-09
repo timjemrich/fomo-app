@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import MapView from './MapView';
 import { Avatar, Icon, Meter } from './ui';
 import * as api from './backend';
@@ -17,7 +17,7 @@ const tap = () => { try { navigator.vibrate?.(10); } catch { /* no haptics */ } 
 const dayOf = (offset: number) => new Date(Date.now() + offset * 864e5);
 const dayShort = (offset: number) => offset === 0 ? 'Tonight' : offset === 1 ? 'Tomorrow' : dayOf(offset).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
 const dayLong = (offset: number) => offset === 0 ? 'tonight' : offset === 1 ? 'tomorrow' : 'on ' + dayOf(offset).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
-const CATS: Record<string, string> = { party: 'Party', dj: 'Live DJ', festival: 'Festival', wellness: 'Wellness', live: 'Live music', other: 'Event' };
+const CATS: Record<string, string> = { party: 'Party', dj: 'Live DJ', festival: 'Festival', wellness: 'Wellness', live: 'Live music', run: 'Run', community: 'Community', other: 'Event' };
 function dayFactor(offset: number, id: string) {
   if (offset === 0) return 1;
   const wd = dayOf(offset).getDay(); const base = wd === 5 || wd === 6 ? 1.1 : wd === 4 ? 0.7 : wd === 0 ? 0.5 : 0.35;
@@ -62,6 +62,8 @@ export default function App() {
   const [liveVenues, setLiveVenues] = useState<Record<string, Venue[]>>({});
   const [err, setErr] = useState('');
   const [liveNights, setLiveNights] = useState(0);
+  const [verified, setVerified] = useState(false);   // has my current check-in been confirmed at the venue?
+  const [note, setNote] = useState('');
   const [nightDays, setNightDays] = useState<string[]>(() => load('entries', []));   // sample mode: "day|venue" I checked in at
   const [q, setQ] = useState('');                                        // venue search text
   const [liveEvents, setLiveEvents] = useState<Record<string, EventItem[]>>({});
@@ -134,7 +136,8 @@ export default function App() {
       setLiveNights(nm);
       setLiveEvents(m => ({ ...m, [city.id]: ev })); setPlanList(pl);
       setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: STEP[v.level], goingTonight: v.going ?? 0, tonight: v.tonight })) }));
-      setFriends(fr); setRequests(rq); setHereAt(here);
+      setFriends(fr); setRequests(rq); setHereAt(here?.venueId ?? null); setVerified(!!here?.verified);
+      if (here && !here.verified) arrive(false);
       const today0 = new Date(api.localDay() + 'T00:00:00').getTime();
       setPlans(Object.fromEntries(pl.map(p => [`${p.venue_id}@${Math.round((new Date(p.day + 'T00:00:00').getTime() - today0) / 864e5)}`, true])));
     } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reach the server.'); }
@@ -145,9 +148,34 @@ export default function App() {
   // Run a change against the backend, then reload what the screen shows.
   const run = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setErr(e instanceof Error ? e.message : 'That did not go through. Try again.'); } };
 
+  // The phone's position, read once. Used only to confirm a check-in at its venue, never stored.
+  // ask = false reads it only if location is already allowed, so the app never nags with a permission prompt on its own.
+  const position = async (ask: boolean): Promise<{ lat: number; lng: number } | null> => {
+    if (!navigator.geolocation) return null;
+    if (!ask) { try { const st = await navigator.permissions?.query({ name: 'geolocation' as PermissionName }); if (st?.state !== 'granted') return null; } catch { return null; } }
+    return new Promise(done => navigator.geolocation.getCurrentPosition(p => done({ lat: p.coords.latitude, lng: p.coords.longitude }), () => done(null), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }));
+  };
+  // When I have checked in ahead, confirm it once I am actually there.
+  const arriving = useRef(false);
+  const arrive = async (ask: boolean) => {
+    if (arriving.current) return; arriving.current = true;
+    try { const at = await position(ask); if (at && await api.verifyCheckin(at)) { setVerified(true); setLiveNights(await api.entriesThisMonth()); setNote("You made it. Entry counted."); } else if (ask) setNote(at ? 'Not there yet. Your entry counts once you arrive.' : 'Turn on location so FOMO can confirm you made it.'); }
+    catch { /* try again on the next refresh */ }
+    arriving.current = false;
+  };
+  useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 6000); return () => clearTimeout(t); }, [note]);
   const checkIn = (v: Venue) => {
     tap();
-    if (L) { run(() => hereAt === v.id ? api.leave() : api.checkIn(v.id)); if (hereAt === v.id) return; }
+    if (L) {
+      if (hereAt === v.id) { run(() => api.leave()); return; }
+      (async () => {
+        try {
+          const at = await position(true);
+          const ok = await api.checkIn(v.id, at ?? undefined); await refresh();
+          setNote(ok ? `You're at ${v.name}. Entry counted.` : `Checked in at ${v.name}. Open FOMO when you get there and your entry will count.`);
+        } catch (e) { setErr(e instanceof Error ? e.message : 'That did not go through. Try again.'); }
+      })();
+    }
     else if (hereAt === v.id) { setHereAt(null); return; }
     if (!L) { setHereAt(v.id); setNightDays(d => { const t = api.localDay() + '|' + v.id; const next = d.includes(t) ? d : [...d, t]; save('entries', next); return next; }); }
     const line = `${v.name} · ${city.name} · ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
@@ -155,7 +183,7 @@ export default function App() {
   };
   const removeFriend = (f: Friend, block: boolean) => { if (L) run(() => block ? api.block(f.id) : api.removeFriend(f.id)); else setFriends(x => x.filter(q => q.id !== f.id)); if (block) setBlocked(x => [...x, f]); close(); };
   const patchMe = (p: Parameters<typeof api.saveMe>[0]) => { if (L) run(() => api.saveMe(p)); };
-  const deleteAccount = async () => { if (L) { try { await api.signOut(); } catch { /* ignore */ } } KEYS.forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } }); window.location.reload(); };
+  const deleteAccount = async (erase = false) => { if (L) { try { if (erase) await api.deleteMe(); await api.signOut(); } catch (e) { if (erase) { setErr(e instanceof Error ? e.message : 'Could not delete the account. Try again.'); return; } } } KEYS.forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } }); window.location.reload(); };
 
   return (
     <div className="app">
@@ -210,7 +238,8 @@ export default function App() {
                 </button>
               ))}
               {sorted.length === 0 && <p className="muted" style={{ fontSize: 14, padding: 16 }}>Nothing of this kind here yet.</p>}
-              {sorted.map(v => {
+              {sorted.length > 120 && <p className="muted" style={{ fontSize: 13, padding: '0 4px' }}>Showing the top 120 of {sorted.length}. Search by name to find any spot.</p>}
+              {sorted.slice(0, 120).map(v => {
                 const level = levelFor(count(v)); const fs = friendsAt(v.id);
                 return (
                   <button key={v.id} className="card vrow" onClick={() => setOpen(v.id)}>
@@ -332,7 +361,7 @@ export default function App() {
           </section>
           <section className="card col" style={{ overflow: 'hidden' }}>
             <button className="setting" onClick={() => setSheet('location')}><span>How FOMO uses location</span></button>
-            <button className="setting" style={{ color: 'var(--danger)' }} onClick={() => setSheet('delete')}><span>{L ? 'Sign out' : 'Delete account'}</span></button>
+            <button className="setting" style={{ color: 'var(--danger)' }} onClick={() => setSheet('delete')}><span>{L ? 'Sign out or delete account' : 'Delete account'}</span></button>
           </section>
         </div>
       )}
@@ -370,7 +399,8 @@ export default function App() {
               {fs.map(f => <div key={f.id} className="row"><Avatar initials={f.initials} size={40} /><span className="grow" style={{ fontSize: 15, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.status === 'here' ? 'Here now' : `Going at ${f.goingAt}`}</span></div>)}
             </div>}
             <div className="col" style={{ gap: 10 }}>
-              {today && <button className={'btn' + (here ? ' on' : '')} aria-pressed={here} onClick={() => checkIn(venue)}>{here ? `You're here · ${hours === 0 ? (venue.closes !== 'late' ? `until it closes at ${venue.closes}` : 'until it closes') : `for ${hours} hours`} · tap to leave` : 'Check in'}</button>}
+              {today && <button className={'btn' + (here ? ' on' : '')} aria-pressed={here} onClick={() => checkIn(venue)}>{here ? `${L && !verified ? 'Checked in' : "You're here"} · ${hours === 0 ? (venue.closes !== 'late' ? `until it closes at ${venue.closes}` : 'until it closes') : `for ${hours} hours`} · tap to leave` : 'Check in'}</button>}
+              {today && here && L && !verified && <button className="btn ghost" onClick={() => arrive(true)}>I'm here now · count my entry</button>}
               <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>
               <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : 'Close friends see your name. Everyone else only sees the crowd.'}</p>
             </div>
@@ -384,7 +414,7 @@ export default function App() {
           <span className="pips" aria-hidden="true">{Array.from({ length: MAX_ENTRIES }, (_, i) => <span key={i} className={i < entries ? 'on' : ''} />)}</span>
         </div>
         <div className="col" style={{ gap: 12, fontSize: 15, lineHeight: 1.5 }}>
-          <p><b>One check-in, one entry.</b> Each place you check in at on a night out counts once.</p>
+          <p><b>One check-in, one entry.</b> Check in whenever you like, even on the way. The entry counts once FOMO confirms you got there.</p>
           <p><b>Up to {MAX_ENTRIES} a month.</b> Entries reset on the first.</p>
           <p><b>Free to enter.</b> No purchase is ever needed. Prize and official rules will be posted here before the first drawing.</p>
         </div>
@@ -496,12 +526,14 @@ export default function App() {
         </div>
       </Sheet>}
 
-      {sheet === 'delete' && <Sheet title={L ? 'Sign out?' : 'Delete your account?'} sub={L ? 'Full account deletion is not connected yet. This signs you out on this device.' : 'This removes your profile, close friends, plans and history. It cannot be undone.'} onClose={close}>
-        <button className="btn" style={{ background: 'var(--danger)', borderColor: 'var(--danger)', color: 'var(--surface)' }} onClick={deleteAccount}>{L ? 'Sign out' : 'Delete account'}</button>
+      {sheet === 'delete' && <Sheet title={L ? 'Sign out or delete' : 'Delete your account?'} sub={L ? 'Signing out keeps your account. Deleting removes your profile, friends, plans, check-ins and drawing entries for good.' : 'This removes your profile, close friends, plans and history. It cannot be undone.'} onClose={close}>
+        {L && <button className="btn" onClick={() => deleteAccount(false)}>Sign out</button>}
+        <button className="btn" style={{ background: 'var(--danger)', borderColor: 'var(--danger)', color: 'var(--surface)' }} onClick={() => deleteAccount(true)}>Delete my account</button>
         <button className="btn ghost" onClick={close}>Keep my account</button>
       </Sheet>}
 
       {err && <button className="toast" role="alert" onClick={() => setErr('')}>{err}</button>}
+      {note && !err && <button className="toast ok" role="status" onClick={() => setNote('')}>{note}</button>}
       {L && signedIn === false && <SignIn />}
       {L && signedIn && hasProfile === false && <Onboard onDone={refresh} />}
       {!L && !welcomed && (

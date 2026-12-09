@@ -68,7 +68,8 @@ create table events (
   ends_at timestamptz not null,
   featured boolean not null default false,   -- paid placement: labeled in the app, never affects crowd levels
   ticket_url text,
-  category text not null default 'party' check (category in ('party', 'dj', 'festival', 'wellness', 'live', 'other'))
+  category text not null default 'party' check (category in ('party', 'dj', 'festival', 'wellness', 'live', 'run', 'community', 'other')),
+  source_id text unique                       -- id from the feed an event was imported from, so a re-import updates instead of duplicating
 );
 create index events_venue_time on events (venue_id, starts_at);
 
@@ -77,7 +78,8 @@ create table checkins (
   user_id uuid primary key references profiles on delete cascade,
   venue_id text not null references venues on delete cascade,
   started_at timestamptz not null default now(),
-  expires_at timestamptz not null
+  expires_at timestamptz not null,
+  verified boolean not null default false     -- true once the phone's location confirmed the person is at the venue
 );
 create index checkins_venue on checkins (venue_id, expires_at);
 
@@ -152,7 +154,7 @@ language sql stable security definer set search_path = public as $$
   from venues v
   cross join lateral (select count(*)::int as n from checkins c where c.venue_id = v.id and c.expires_at > now()) h
   cross join lateral (select count(*)::int as n from plans p where p.venue_id = v.id and p.day = p_day) g
-  where v.city = p_city;
+  where v.city = p_city and (h.n > 0 or g.n > 0);   -- only venues with any activity; the app treats the rest as Quiet
 $$;
 
 -- Where my friends are, by venue only. Live check-ins: close friends, or friends who share with all friends.
@@ -171,23 +173,63 @@ $$;
 
 -- Check in: lasts until the venue's next closing time, or for the person's chosen number of hours
 -- (also the fallback when the closing time is unknown, capped at 12 hours either way). Replaces any earlier check-in.
-create function check_in(p_venue text) returns void
-language sql security definer set search_path = public as $$
-  insert into checkins (user_id, venue_id, expires_at)
-  select auth.uid(), v.id,
+-- You can check in before you get there. The check-in is verified, and earns its drawing entry, once the phone's location
+-- puts you within 200 m of the venue: at check-in if you are already there, or later through verify_checkin().
+-- The position is used for that one comparison and never stored.
+create function near_venue(p_venue text, p_lat double precision, p_lng double precision) returns boolean
+language sql stable security definer set search_path = public as $$
+  select p_lat is not null and p_lng is not null and
+    2 * 6371000 * asin(sqrt(power(sin(radians(p_lat - v.lat) / 2), 2) + cos(radians(v.lat)) * cos(radians(p_lat)) * power(sin(radians(p_lng - v.lng) / 2), 2))) <= 200
+  from venues v where v.id = p_venue;
+$$;
+
+create function check_in(p_venue text, p_lat double precision default null, p_lng double precision default null) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare v venues%rowtype; pr profiles%rowtype; here boolean;
+begin
+  select * into pr from profiles where id = auth.uid();
+  select * into v from venues where id = p_venue;
+  if pr.id is null or v.id is null then raise exception 'not_found'; end if;
+  here := coalesce(near_venue(p_venue, p_lat, p_lng), false);
+  insert into checkins (user_id, venue_id, expires_at, verified)
+  values (pr.id, v.id,
          least(now() + interval '12 hours',
            case when pr.checkout_mode = 'close' and v.closing_time is not null then
              ((date_trunc('day', now() at time zone v.tz) + v.closing_time
                + case when v.closing_time <= (now() at time zone v.tz)::time then interval '1 day' else interval '0' end)
               at time zone v.tz)
-           else now() + make_interval(hours => pr.checkin_hours) end)
-  from profiles pr, venues v
-  where pr.id = auth.uid() and v.id = p_venue
-  on conflict (user_id) do update set venue_id = excluded.venue_id, started_at = now(), expires_at = excluded.expires_at;
-  insert into checkin_nights (user_id, day, venue_id)
-  select auth.uid(), ((now() at time zone v.tz) - interval '6 hours')::date, v.id from venues v, profiles pr where v.id = p_venue and pr.id = auth.uid()
+           else now() + make_interval(hours => pr.checkin_hours) end), here)
+  on conflict (user_id) do update set started_at = now(), expires_at = excluded.expires_at,
+    verified = excluded.verified or (checkins.venue_id = excluded.venue_id and checkins.verified), venue_id = excluded.venue_id;
+  if here then
+    insert into checkin_nights (user_id, day, venue_id) values (pr.id, ((now() at time zone v.tz) - interval '6 hours')::date, v.id)
+    on conflict (user_id, day, venue_id) do nothing;
+  end if;
+  return here;
+end $$;
+
+-- Called when the app is open and has a position: confirms my current check-in if I am now at the venue.
+create function verify_checkin(p_lat double precision, p_lng double precision) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare c checkins%rowtype; v venues%rowtype;
+begin
+  select * into c from checkins where user_id = auth.uid() and expires_at > now();
+  if c.user_id is null then return false; end if;
+  if c.verified then return true; end if;
+  if not coalesce(near_venue(c.venue_id, p_lat, p_lng), false) then return false; end if;
+  select * into v from venues where id = c.venue_id;
+  update checkins set verified = true where user_id = c.user_id;
+  insert into checkin_nights (user_id, day, venue_id) values (c.user_id, ((now() at time zone v.tz) - interval '6 hours')::date, v.id)
   on conflict (user_id, day, venue_id) do nothing;
+  return true;
+end $$;
+
+-- Deleting my account removes the sign-in itself; everything tied to it (profile, friends, plans, check-ins, entries) goes with it.
+create function delete_me() returns void
+language sql security definer set search_path = public as $$
+  delete from auth.users where id = auth.uid();
 $$;
+
 
 -- Look someone up by exact username to send a request. Returns only name and username.
 create function find_profile(p_handle text) returns table (id uuid, display_name text, handle text)
@@ -270,11 +312,84 @@ grant select, insert, update, delete on friendships to authenticated;
 grant select, insert, delete on blocks to authenticated;
 grant insert on reports to authenticated;
 grant select on venues, events to authenticated;
-grant select, insert, update, delete on checkins, plans to authenticated;
+grant select, insert, update, delete on plans to authenticated;
+grant select, delete on checkins to authenticated;   -- check-ins are written only by check_in() and verify_checkin(), so 'verified' cannot be set by hand
 grant select, insert, delete on table_requests to authenticated;
 grant insert on ticket_clicks to authenticated;
 grant select on checkin_nights to authenticated;
 
 revoke execute on all functions in schema public from public, anon;
 grant execute on function is_blocked(uuid, uuid), are_friends(uuid, uuid), are_close_friends(uuid, uuid),
-  crowd_for_city(text, date), friends_out(date), check_in(text), find_profile(text), incoming_requests() to authenticated;
+  crowd_for_city(text, date), friends_out(date), check_in(text, double precision, double precision), verify_checkin(double precision, double precision), delete_me(), find_profile(text), incoming_requests() to authenticated;
+
+-- The events inbox. Anything holding a valid key (an agent, a feed script, the admin form) can send events here.
+-- Keys are stored only as hashes. With no key on file, nothing is accepted.
+create table ingest_keys (
+  key_hash text primary key,            -- sha256 of the key; the key itself is never stored
+  label text not null,
+  created_at timestamptz not null default now(),
+  revoked boolean not null default false
+);
+alter table ingest_keys enable row level security;   -- no policies: unreadable through the API
+
+create table event_holds (               -- submissions that failed a check, kept for review instead of being published
+  id bigint generated always as identity primary key,
+  received_at timestamptz not null default now(),
+  reason text not null,
+  payload jsonb not null
+);
+alter table event_holds enable row level security;
+
+alter table events add column if not exists source_url text;
+alter table events add column if not exists checked_at timestamptz;
+
+create function submit_events(p_key text, p_events jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare e jsonb; added int := 0; updated int := 0; held int := 0; reasons jsonb := '[]'::jsonb;
+  c record; v_id text; v_day date; v_start timestamptz; v_end timestamptz; v_lat double precision; v_lng double precision; why text; sid text; existed boolean;
+begin
+  if p_key is null or not exists (select 1 from ingest_keys where key_hash = encode(sha256(convert_to(p_key, 'utf8')), 'hex') and not revoked) then
+    raise exception 'invalid_key';
+  end if;
+  if jsonb_typeof(p_events) <> 'array' or jsonb_array_length(p_events) > 200 then raise exception 'send an array of up to 200 events'; end if;
+  for e in select * from jsonb_array_elements(p_events) loop
+    why := null;
+    begin
+      select * into c from (values ('tampa', 27.9495, -82.4595), ('miami', 25.7830, -80.1700), ('nyc', 40.7265, -73.9870), ('la', 34.0750, -118.3300), ('austin', 30.2672, -97.7431), ('asbury', 40.2204, -74.0068), ('denver', 39.7480, -104.9900), ('phoenix', 33.4600, -112.0700), ('scottsdale', 33.4942, -111.9261), ('nola', 29.9560, -90.0700)) as t(id, lat, lng) where t.id = lower(e->>'city');
+      v_day := (e->>'date')::date; v_lat := (e->>'lat')::double precision; v_lng := (e->>'lng')::double precision;
+      if c.id is null then why := 'unknown city';
+      elsif coalesce(trim(e->>'name'), '') = '' or coalesce(trim(e->>'place'), '') = '' then why := 'missing name or place';
+      elsif v_day is null or v_day < current_date - 1 or v_day > current_date + 200 then why := 'date missing, past, or too far out';
+      elsif coalesce(e->>'source_url', '') !~ '^https?://' then why := 'missing source link';
+      elsif v_lat is null or v_lng is null or abs(v_lat - c.lat) > 0.6 or abs(v_lng - c.lng) > 0.7 then why := 'location missing or not near the city';
+      elsif coalesce(e->>'category', 'other') not in ('party', 'dj', 'festival', 'wellness', 'live', 'run', 'community', 'other') then why := 'unknown category';
+      end if;
+      if why is null then
+        v_start := ((v_day::text || ' ' || coalesce(nullif(e->>'start_time', ''), '20:00'))::timestamp at time zone (case c.id when 'la' then 'America/Los_Angeles' when 'austin' then 'America/Chicago' when 'nola' then 'America/Chicago' when 'denver' then 'America/Denver' when 'phoenix' then 'America/Phoenix' when 'scottsdale' then 'America/Phoenix' else 'America/New_York' end));
+        v_end := coalesce(((v_day::text || ' ' || nullif(e->>'end_time', ''))::timestamp at time zone (case c.id when 'la' then 'America/Los_Angeles' when 'austin' then 'America/Chicago' when 'nola' then 'America/Chicago' when 'denver' then 'America/Denver' when 'phoenix' then 'America/Phoenix' when 'scottsdale' then 'America/Phoenix' else 'America/New_York' end)), v_start + interval '4 hours');
+        if v_end <= v_start then v_end := v_end + interval '1 day'; end if;
+        -- Put it on an existing venue's pin when the place is one we know (same city, within about 150 m, matching name).
+        select id into v_id from venues v where v.city = c.id and abs(v.lat - v_lat) < 0.0014 and abs(v.lng - v_lng) < 0.0016
+          and (lower(v.name) like '%' || lower(trim(e->>'place')) || '%' or lower(trim(e->>'place')) like '%' || lower(v.name) || '%') order by (v.type = 'event') limit 1;
+        if v_id is null then
+          v_id := 'ev-' || substr(md5(c.id || lower(trim(e->>'place')) || round(v_lat::numeric, 3) || round(v_lng::numeric, 3)), 1, 20);
+          insert into venues (id, name, type, city, lat, lng, source, tz) values (v_id, left(trim(e->>'place'), 80), 'event', c.id, v_lat, v_lng, 'inbox', (case c.id when 'la' then 'America/Los_Angeles' when 'austin' then 'America/Chicago' when 'nola' then 'America/Chicago' when 'denver' then 'America/Denver' when 'phoenix' then 'America/Phoenix' when 'scottsdale' then 'America/Phoenix' else 'America/New_York' end)) on conflict (id) do nothing;
+        end if;
+        sid := 'in-' || md5(c.id || lower(trim(e->>'name')) || v_day::text);
+        existed := exists (select 1 from events where source_id = sid);
+        insert into events (venue_id, title, lineup, starts_at, ends_at, featured, category, source_id, source_url, checked_at)
+        values (v_id, left(trim(e->>'name'), 120), case when coalesce(e->>'details', '') = '' then '{}'::text[] else array[left(e->>'details', 160)] end, v_start, v_end, false, coalesce(e->>'category', 'other'), sid, e->>'source_url', now())
+        on conflict (source_id) do update set venue_id = excluded.venue_id, title = excluded.title, lineup = excluded.lineup, starts_at = excluded.starts_at, ends_at = excluded.ends_at, category = excluded.category, source_url = excluded.source_url, checked_at = now();
+        if existed then updated := updated + 1; else added := added + 1; end if;
+      end if;
+    exception when others then why := 'could not read this event: ' || sqlerrm;
+    end;
+    if why is not null then
+      insert into event_holds (reason, payload) values (why, e); held := held + 1;
+      reasons := reasons || jsonb_build_object('name', e->>'name', 'reason', why);
+    end if;
+  end loop;
+  return jsonb_build_object('added', added, 'updated', updated, 'held', held, 'held_details', reasons);
+end $$;
+revoke execute on function submit_events(text, jsonb) from public;
+grant execute on function submit_events(text, jsonb) to anon, authenticated;

@@ -25,11 +25,11 @@ for (let n = 1; n <= 12; n++) await db.exec(`insert into auth.users values ('${i
 await db.exec(`insert into venues (id, name, type, city, lat, lng, closing_time) values ('v1', 'Test Club', 'club', 'tampa', 27.95, -82.45, '03:00'), ('v2', 'No Hours Bar', 'bar', 'tampa', 27.96, -82.46, null);`);
 
 // 1. Minimum crowd: 7 people is still Quiet, 8 is Lively; "going" is hidden below 8.
-for (let n = 1; n <= 7; n++) { await as(n); await db.exec(`select check_in('v1'); insert into plans values (auth.uid(), 'v1', current_date);`); }
+for (let n = 1; n <= 7; n++) { await as(n); await db.exec(`select check_in('v1', (select lat from venues where id = 'v1'), (select lng from venues where id = 'v1')); insert into plans values (auth.uid(), 'v1', current_date);`); }
 await as(12);
 let c = (await q(`select * from crowd_for_city('tampa') where venue_id = 'v1'`))[0];
 ok('7 people shows Quiet, no going number', c.level === 'Quiet' && c.going === null, JSON.stringify(c));
-await as(8); await db.exec(`select check_in('v1'); insert into plans values (auth.uid(), 'v1', current_date);`);
+await as(8); await db.exec(`select check_in('v1', (select lat from venues where id = 'v1'), (select lng from venues where id = 'v1')); insert into plans values (auth.uid(), 'v1', current_date);`);
 await as(12);
 c = (await q(`select * from crowd_for_city('tampa') where venue_id = 'v1'`))[0];
 ok('8 people shows Lively with going = 8', c.level === 'Lively' && c.going === 8, JSON.stringify(c));
@@ -99,7 +99,7 @@ ok('the same person can still send a request to someone else', !(await fails(`in
 await as(2);
 let e = (await q(`select extract(epoch from (expires_at - now())) / 3600 as h from checkins where user_id = auth.uid()`))[0].h;
 ok('check-in at a venue with a closing time ends within 12 hours', Number(e) > 0 && Number(e) <= 12.01, String(e));
-await db.exec(`select check_in('v2')`);
+await db.exec(`select check_in('v2', (select lat from venues where id = 'v2'), (select lng from venues where id = 'v2'))`);
 e = (await q(`select extract(epoch from (expires_at - now())) / 3600 as h, venue_id from checkins where user_id = auth.uid()`))[0];
 ok('checking in elsewhere replaces the old check-in, default 3 hours when closing time is unknown', e.venue_id === 'v2' && Math.abs(Number(e.h) - 3) < 0.01, JSON.stringify(e));
 
@@ -132,18 +132,46 @@ ok('cannot read reports', await fails(`select * from reports`));
 // 11b. Drawing entries: each place checked into on a night is one entry, repeats at the same place do not add more, and nobody can add entries by hand.
 await as(1);
 const before = (await q(`select count(*)::int as n from checkin_nights where user_id = auth.uid()`))[0].n;
-await db.exec(`select check_in('v2'); select check_in('v2'); select check_in('v1'); select check_in('v2');`);
+await db.exec(`select check_in('v2', (select lat from venues where id = 'v2'), (select lng from venues where id = 'v2')); select check_in('v2', (select lat from venues where id = 'v2'), (select lng from venues where id = 'v2')); select check_in('v1', (select lat from venues where id = 'v1'), (select lng from venues where id = 'v1')); select check_in('v2', (select lat from venues where id = 'v2'), (select lng from venues where id = 'v2'));`);
 const after = (await q(`select count(*)::int as n, count(distinct venue_id)::int as v from checkin_nights where user_id = auth.uid()`))[0];
 ok('one entry per place per night, repeats ignored', after.n === after.v && after.n === 2 && before <= 2);
 ok('cannot add an entry by hand', await fails(`insert into checkin_nights values (auth.uid(), current_date - 3, 'v1')`));
 await as(2);
 ok("cannot see someone else's entries", (await q(`select count(*)::int as n from checkin_nights where user_id <> auth.uid()`))[0].n === 0);
 
+// 11c. Checking in works from anywhere, but the drawing entry only lands once the phone is at the venue.
+await as(3);
+const ent = async () => (await q(`select count(*)::int as n from checkin_nights where user_id = auth.uid() and venue_id = 'v2'`))[0].n;
+const e0 = await ent();
+ok('can check in ahead without a location', !(await fails(`select check_in('v2')`)));
+ok('an unverified check-in earns no entry', (await ent()) === e0);
+await db.exec(`select verify_checkin((select lat from venues where id = 'v2') + 0.01, (select lng from venues where id = 'v2'))`);
+ok('still no entry while far away', (await ent()) === e0);
+await db.exec(`select verify_checkin((select lat from venues where id = 'v2') + 0.0005, (select lng from venues where id = 'v2'))`);
+ok('arriving verifies the check-in and earns the entry', (await ent()) === e0 + 1 && (await q(`select verified from checkins where user_id = auth.uid()`))[0].verified === true);
+ok('cannot mark a check-in verified by hand', await fails(`update checkins set verified = true where user_id = auth.uid()`));
+
 // 12. Someone who is not signed in gets nothing.
 await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); set role anon;`);
 ok('not signed in: cannot read venues', await fails(`select * from venues`));
 ok('not signed in: cannot read crowd levels', await fails(`select * from crowd_for_city('tampa')`));
 ok('not signed in: cannot read profiles', await fails(`select * from profiles`));
+
+// 13. The events inbox: only a valid key gets in, good events publish, repeats update, bad ones are held.
+const ev = (o) => JSON.stringify([{ city: 'tampa', name: 'Test Fest', place: 'Test Park', date: new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10), start_time: '14:00', lat: 27.95, lng: -82.46, category: 'festival', source_url: 'https://example.org/fest', ...o }]).replace(/'/g, "''");
+ok('inbox rejects a wrong key', await fails(`select submit_events('nope', '${ev({})}'::jsonb)`));
+await admin();
+await db.exec(`insert into ingest_keys (key_hash, label) values (encode(sha256(convert_to('test-key', 'utf8')), 'hex'), 'test')`);
+await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); set role anon;`);
+const r1 = (await q(`select submit_events('test-key', '${ev({})}'::jsonb) as r`))[0].r;
+ok('inbox publishes a good event', r1.added === 1 && r1.held === 0);
+const r2 = (await q(`select submit_events('test-key', '${ev({ start_time: '15:00' })}'::jsonb) as r`))[0].r;
+ok('sending it again updates instead of duplicating', r2.updated === 1 && r2.added === 0);
+const r3 = (await q(`select submit_events('test-key', '${ev({ name: 'No Link', source_url: '' })}'::jsonb) as r`))[0].r;
+ok('an event with no source link is held, not published', r3.held === 1 && r3.added === 0);
+const r4 = (await q(`select submit_events('test-key', '${ev({ name: 'Wrong Place', lat: 40.7, lng: -74 })}'::jsonb) as r`))[0].r;
+ok('an event located outside its city is held', r4.held === 1);
+ok('the key list cannot be read through the app', await fails(`select * from ingest_keys`) || (await q(`select count(*)::int as n from ingest_keys`))[0].n === 0);
 
 await admin();
 console.log(`\n${pass} passed, ${fail} failed`);

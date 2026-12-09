@@ -42,6 +42,14 @@ export const CITIES: City[] = [
     { id: 'terrace', type: 'afters', tonight: { title: 'Morning Terrace', lineup: ['Vesper', 'Ayo Lanre'], time: '4 AM to noon' }, name: 'Terrace 11', kind: 'After hours · Downtown', miles: 1.1, lat: 25.7790, lng: -80.2010, hereNow: 2, goingTonight: 120, closes: 'noon' },
     { id: 'littlepalm', type: 'bar', name: 'Little Palm', kind: 'Lounge · Midtown', miles: 2.4, lat: 25.8098, lng: -80.1910, hereNow: 6, goingTonight: 14, closes: '2 AM' },
   ] },
+  // Real cities: their venues come from the database, so there is no sample list here.
+  { id: 'nyc', name: 'New York, NY', lat: 40.7265, lng: -73.9870, zoom: 12.6, venues: [] },
+  { id: 'la', name: 'Los Angeles, CA', lat: 34.0750, lng: -118.3300, zoom: 11.6, venues: [] },
+  { id: 'austin', name: 'Austin, TX', lat: 30.2672, lng: -97.7431, zoom: 12.8, venues: [] },
+  { id: 'denver', name: 'Denver, CO', lat: 39.7480, lng: -104.9900, zoom: 12.6, venues: [] },
+  { id: 'nola', name: 'New Orleans, LA', lat: 29.9560, lng: -90.0700, zoom: 12.8, venues: [] },
+  { id: 'phoenix', name: 'Phoenix, AZ', lat: 33.4600, lng: -112.0700, zoom: 12.4, venues: [] },
+  { id: 'scottsdale', name: 'Scottsdale, AZ', lat: 33.4942, lng: -111.9261, zoom: 13.0, venues: [] },
   { id: 'asbury', name: 'Asbury Park, NJ', lat: 40.2204, lng: -74.0068, zoom: 13.9, venues: [
     { id: 'anchor', type: 'bar', name: 'The Anchor Room', kind: 'Cocktail bar', miles: 0.4, lat: 40.2212, lng: -74.0042, hereNow: 48, goingTonight: 46, closes: '2 AM' },
     { id: 'sable', type: 'bar', name: 'Sable', kind: 'Lounge', miles: 0.7, lat: 40.2168, lng: -74.0078, hereNow: 21, goingTonight: 31, closes: '2 AM' },
