@@ -23,7 +23,7 @@ const TYPE_ICON: Record<string, string> = {
   event: svg('<path d="M12 3.5l2.5 5.2 5.7.8-4.1 4 1 5.700-5.100-2.700-5.100 2.700 1-5.700-4.100-4 5.700-.800z"/>'),
   afters: svg('<path d="M19.5 14.5A8 8 0 0 1 9.5 4.500a8 8 0 1 0 10 10z"/><path d="M17 4v3M15.500 5.5h3"/>'),
 };
-export default function MapView({ venues, later, dark, onPick, friendsAt, city }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, string[]> }) {
+export default function MapView({ venues, later, dark, onPick, friendsAt, city, eventInfo }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, string[]>; eventInfo?: Record<string, string> }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
@@ -88,12 +88,12 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
         const b = document.createElement('button');
         b.className = 'pin' + (level === 'Quiet' ? ' quiet' : '');
         b.setAttribute('aria-label', v.name);
-        b.innerHTML = '<span class="who"></span><span class="tagline"><span class="ic">' + (v.tonight ? TYPE_ICON.event : TYPE_ICON[v.type]) + '</span><span class="txt"><b></b><small></small></span></span>';
+        b.innerHTML = '<span class="who"></span><span class="tagline"><span class="ic">' + (v.tonight || eventInfo?.[v.id] ? TYPE_ICON.event : TYPE_ICON[v.type]) + '</span><span class="txt"><b></b><small></small></span></span>';
         // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.
         const who = b.querySelector('.who')!;
         (friendsAt[v.id] ?? []).forEach(initials => { const a = document.createElement('span'); a.className = 'avatar'; a.textContent = initials; who.appendChild(a); });
         b.querySelector('b')!.textContent = v.name;
-        b.querySelector('small')!.textContent = later ? goingLabel(count) : level;
+        b.querySelector('small')!.textContent = eventInfo?.[v.id] ?? (later ? goingLabel(count) : level);
         b.onclick = () => pick.current(v.id);
         return b;
       };
@@ -103,7 +103,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
         // What earns a place on a crowded map: how busy it is, friends there, an event that night, then clubs.
         const nf = (friendsAt[v.id] ?? []).length;
         items.push({ v, el: null, mk: null, ll: [v.lng, v.lat], active: level !== 'Quiet' || nf > 0, w: Math.min(240, 62 + v.name.length * 7.4), h: nf ? 88 : 46,
-          score: levelStep(level) * 100 + count + nf * 60 + (v.tonight ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) });
+          score: levelStep(level) * 100 + count + nf * 60 + (v.tonight || eventInfo?.[v.id] ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) });
       });
       items.sort((a, b) => b.score - a.score);
       // Zoomed out, only the spots that matter most show. Zooming in reveals the rest: names where there is room, icons where there is not.
@@ -133,7 +133,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city }
     if (m.isStyleLoaded()) safe();
     m.on('styledata', safe);
     return () => { m.off('styledata', safe); };
-  }, [venues, later, dark, friendsAt]);
+  }, [venues, later, dark, friendsAt, eventInfo]);
 
   return <div ref={el} className="map" />;
 }

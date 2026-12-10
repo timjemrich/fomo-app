@@ -100,7 +100,9 @@ export default function App() {
   }, [hereAt, plans, city, day, real, liveVenues]);
   // Upcoming events: from the database when live; in the sample data, tonight's parties.
   const events = useMemo<EventItem[]>(() => L ? (liveEvents[city.id] ?? []) : city.venues.filter(v => v.tonight).map(v => ({ id: v.id, venueId: v.id, venue: v.name, city: city.id, title: v.tonight!.title, lineup: v.tonight!.lineup, day: api.localDay(0), time: v.tonight!.time, category: 'party', featured: v.tonight!.featured })), [liveEvents, city]);
-  const venues = useMemo<Venue[]>(() => cityAll.filter(v => kind === 'all' || (kind === 'event' ? v.type === 'event' || !!v.tonight : v.type === kind)), [cityAll, kind]);
+  // On the map, the Events filter shows every place with something coming up, labelled with the date of its next event.
+  const eventInfo = useMemo(() => { const m: Record<string, string> = {}; const t = api.localDay(); for (const e of events) if (e.day >= t && !m[e.venueId]) m[e.venueId] = e.day === t ? 'Today' : new Date(e.day + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); return m; }, [events]);
+  const venues = useMemo<Venue[]>(() => cityAll.filter(v => kind === 'all' || (kind === 'event' ? !!eventInfo[v.id] || !!v.tonight : v.type === kind)), [cityAll, kind, eventInfo]);
   const found = useMemo(() => { const t = q.trim().toLowerCase(); return t ? cityAll.filter(v => v.name.toLowerCase().includes(t)).sort((a, b) => Number(b.name.toLowerCase().startsWith(t)) - Number(a.name.toLowerCase().startsWith(t)) || a.name.localeCompare(b.name)).slice(0, 40) : []; }, [q, cityAll]);
   const offsetOf = (iso: string) => Math.round((new Date(iso + 'T00:00:00').getTime() - new Date(api.localDay() + 'T00:00:00').getTime()) / 864e5);
   const goTo = (cityOf: string, venueId: string, iso: string) => { const o = Math.max(0, offsetOf(iso)); if (cityOf && cityOf !== city.id && CITIES.some(c => c.id === cityOf)) goCity(cityOf); setDay(o); setLater(o > 0); setTab('explore'); setQ(''); setOpen(venueId); };
@@ -193,7 +195,7 @@ export default function App() {
     <div className="app">
       {tab === 'explore' && (
         <div className="explore">
-          <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} />
+          <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} eventInfo={kind === 'event' ? eventInfo : undefined} />
           <div className="controls">
             <div className="search">{Icon.search}<input className="grow searchin" type="search" enterKeyHint="search" aria-label={`Search places in ${city.name}`} placeholder={`Search ${city.name}`} value={q} onChange={e => setQ(e.target.value)} />{q ? <button className="citybtn" onClick={() => setQ('')}>Clear</button> : <button className="citybtn" onClick={() => setSheet('city')}>Change city</button>}</div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -220,7 +222,7 @@ export default function App() {
                 </button>
               ))}
             </div>
-          ) : kind === 'event' ? (
+          ) : kind === 'event' && view === 'list' ? (
             <div className="list">
               {events.length === 0 && <p className="muted" style={{ fontSize: 14, padding: 16, lineHeight: 1.5 }}>No events listed in {city.name} yet. Festivals, live DJ sets, wellness events and parties will show up here.</p>}
               {events.length > 0 && <div className="row" style={{ gap: 8, overflowX: 'auto', flexShrink: 0, paddingBottom: 2 }}>
@@ -260,8 +262,8 @@ export default function App() {
               })}
             </div>
           ) : null}
-          {!q.trim() && kind !== 'event' && view === 'map' && <button className={'balance' + (out.length > 0 && topSpot ? ' up' : '')} onClick={() => setSheet('drawing')} aria-label={`${entries} entries in the ${month} drawing`}><svg aria-hidden="true" width="44" height="30" viewBox="0 0 44 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M5 2h34a3 3 0 0 1 3 3v5.500a4.500 4.500 0 0 0 0 9V25a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-5.500a4.500 4.500 0 0 0 0-9V5a3 3 0 0 1 3-3z" /></svg><b>{entries}</b></button>}
-          {!q.trim() && kind !== 'event' && view === 'map' && out.length > 0 && topSpot && (
+          {!q.trim() && view === 'map' && <button className={'balance' + (out.length > 0 && topSpot ? ' up' : '')} onClick={() => setSheet('drawing')} aria-label={`${entries} entries in the ${month} drawing`}><svg aria-hidden="true" width="44" height="30" viewBox="0 0 44 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M5 2h34a3 3 0 0 1 3 3v5.500a4.500 4.500 0 0 0 0 9V25a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-5.500a4.500 4.500 0 0 0 0-9V5a3 3 0 0 1 3-3z" /></svg><b>{entries}</b></button>}
+          {!q.trim() && view === 'map' && out.length > 0 && topSpot && (
             <button className="card friends-card" onClick={() => setTab('friends')}>
               <span className="row" style={{ gap: 0 }}>{out.slice(0, 3).map((f, i) => <Avatar key={f.id} initials={f.initials} overlap={i > 0} />)}</span>
               <span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>{out.length} friend{out.length > 1 ? 's are' : ' is'} out</span><span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>{friendsAt(topSpot.id).length} at {topSpot.name}</span></span>
@@ -432,6 +434,14 @@ export default function App() {
               <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Right now</span><span style={{ fontSize: 20, fontWeight: 600, color: level === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{level}</span><Meter level={level} /></div>
               <div className="stat"><span className="muted" style={{ fontSize: 12 }}>{today ? 'Later tonight' : dayShort(day)}</span><span style={{ fontSize: 20, fontWeight: 600 }}>{goingLabel(venue.goingTonight)}</span><span className="muted" style={{ fontSize: 12 }}>{venue.closes !== 'late' ? `Open until ${venue.closes}` : 'Plans made so far'}</span></div>
             </div>
+            {(() => { const up = events.filter(e => e.venueId === venue.id && e.day !== api.localDay(day)).slice(0, 4); return up.length > 0 && (
+              <div className="col" style={{ gap: 8 }}>
+                <h2 className="h2">Coming up here</h2>
+                {up.map(e => <button key={e.id} className="card vrow" style={{ background: 'var(--card)' }} onClick={() => goTo(e.city, e.venueId, e.day)}>
+                  <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span><span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(e.day)))} · {e.time}</span></span>
+                  <span style={{ fontSize: 16, fontWeight: 600 }}>{e.title}</span>
+                </button>)}
+              </div>); })()}
             {venue.tonight && <div className="stat" style={{ gap: 6 }}>
               <span className="muted" style={{ fontSize: 12 }}>{today ? 'Tonight' : dayShort(day)} · {venue.tonight.time}</span>
               <span className="serif" style={{ fontSize: 20, fontWeight: 600 }}>{venue.tonight.title}</span>
