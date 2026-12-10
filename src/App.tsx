@@ -482,9 +482,9 @@ export default function App() {
 
       {sheet === 'city' && <Sheet title="Where to?" sub="See what is happening anywhere, tonight or on a date you pick." onClose={close}>
         <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>
-          {CITIES.map((c, i) => <button key={c.id} className="setting" onClick={() => { goCity(c.id); setOpen(null); close(); }}><span>{c.name}</span><span className="muted" style={{ fontSize: 14 }}>{c.id === cityId ? 'Selected' : i === 0 ? 'Near you' : ''}</span></button>)}
+          {CITIES.map((c, i) => <button key={c.id} className="setting" onClick={() => { goCity(c.id); setOpen(null); close(); }}><span>{c.name}</span><span className="muted" style={{ fontSize: 14 }}>{c.id === cityId ? 'Selected' : !L && i === 0 ? 'Near you' : ''}</span></button>)}
         </div>
-        <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>Sample cities for now. The real app searches any city.</p>
+        <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>More cities are on the way.</p>
       </Sheet>}
 
       {sheet === 'date' && <Sheet title="Pick a date" sub={`See who is planning to go out in ${city.name.split(',')[0]}.`} onClose={close}>

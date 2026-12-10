@@ -157,3 +157,6 @@ div.search { padding-right: 8px; }
 .calkey.mine { background: #EDB95A; }
 .tag.on { background: #F1C873; border-color: #E3B764; color: #26241D; }
 .vrow.going { border-color: #E3B764; }
+/* A sheet scrolls when its content is taller than the screen; nothing inside it is squeezed to fit. */
+.sheet > * { flex-shrink: 0; }
+.sheet { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
