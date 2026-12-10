@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import MapView from './MapView';
 import { Avatar, Icon, Meter } from './ui';
 import * as api from './backend';
+import { outline } from './area';
 import { Onboard, SignIn } from './live';
 import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
 
@@ -133,6 +134,9 @@ export default function App() {
   const topSpot = [...venues].sort((x, y) => friendsAt(y.id).length - friendsAt(x.id).length)[0];
   const friendsOnMap = useMemo(() => { const m: Record<string, { i: string; a?: string }[]> = {}; out.forEach(f => { (m[f.venueId!] ??= []).push({ i: f.initials, a: f.avatar }); }); return m; }, [friends, city, day, venues]);
   const locked = useMemo(() => CITIES.filter(c => !c.live), []);
+  // The open part of the map follows where the bars and clubs actually are (places that only host events do not stretch it).
+  const spots = cityAll.filter(v => v.type !== 'event');
+  const area = useMemo(() => outline(spots), [city.id, spots.length]);
   const venue = cityAll.find(v => v.id === open) ?? null;
   const name = (id?: string) => allVenues.find(v => v.id === id)?.name ?? '';
   const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['event', 'Events']] as const;
@@ -243,7 +247,7 @@ export default function App() {
     <div className="app">
       {tab === 'explore' && (
         <div className="explore">
-          <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} eventInfo={kind === 'event' ? eventInfo : undefined} locked={locked} onLocked={n => setNote(`${n} is coming soon.`)} />
+          <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} eventInfo={kind === 'event' ? eventInfo : undefined} locked={locked} onLocked={n => setNote(`${n} is coming soon.`)} area={area} />
           <div className="controls">
             <div className="search">{Icon.search}<input className="grow searchin" type="search" enterKeyHint="search" aria-label={`Search places in ${city.name}`} placeholder={`Search ${city.name}`} value={q} onChange={e => setQ(e.target.value)} />{q ? <button className="citybtn" onClick={() => setQ('')}>Clear</button> : <button className="citybtn" onClick={() => setSheet('city')}>Change city</button>}</div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -557,9 +561,9 @@ export default function App() {
         <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>
           {CITIES.filter(c => c.live).map(c => <button key={c.id} className="setting" onClick={() => { goCity(c.id); setOpen(null); close(); }}><span>{c.name}</span><span className="livetag">Live now</span></button>)}
         </div>
-        <h2 className="h2" style={{ marginBottom: -8 }}>Coming soon</h2>
+        <h2 className="h2" style={{ marginBottom: -8 }}>More cities</h2>
         <div className="card col soonlist" style={{ overflow: 'hidden', background: 'var(--card)' }}>
-          {locked.map(c => <div key={c.id} className="setting soon" aria-disabled="true"><span className="row" style={{ gap: 10 }}><span className="lockic">{Icon.lock}</span>{c.name}</span><span style={{ fontSize: 12, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase' }}>Soon</span></div>)}
+          {locked.map(c => <div key={c.id} className="setting soon" aria-disabled="true"><span className="row" style={{ gap: 10 }}><span className="lockic">{Icon.lock}</span>{c.name}</span><span style={{ fontSize: 11, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Coming soon</span></div>)}
         </div>
       </Sheet>}
 

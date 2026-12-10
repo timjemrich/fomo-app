@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import BASEMAPS from './basemaps.json';
 import { levelFor, levelStep, goingLabel, type City, type Venue } from './data';
+import type { Ring } from './area';
 
 // Free, key-less base maps for now. A custom Honey Olive map style replaces these later.
 const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' };
@@ -25,15 +26,19 @@ const TYPE_ICON: Record<string, string> = {
 };
 TYPE_ICON.afters = TYPE_ICON.club;
 const LOCK = '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2.500"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.500"/></svg>';
-// The part of the world that is open: a circle around the live city. Everything outside it sits under a soft shade,
-// stepped so the edge fades instead of cutting off.
-function ring(lng: number, lat: number, km: number): [number, number][] {
-  const pts: [number, number][] = [];
+// The part of the world that is open is cut out of a shade that covers everything else, with a clear line around it.
+// The open part is the city's drawn border. A city without one falls back to the outline of where its venues are,
+// and to a plain circle until those have loaded.
+function ring(lng: number, lat: number, km: number): Ring {
+  const pts: Ring = [];
   for (let i = 0; i <= 72; i++) { const a = (i / 72) * 2 * Math.PI; pts.push([lng + (km / (111.32 * Math.cos(lat * Math.PI / 180))) * Math.cos(a), lat + (km / 110.57) * Math.sin(a)]); }
   return pts;
 }
-const fogData = (c: City) => ({ type: 'FeatureCollection' as const, features: [40, 43, 46, 49, 52, 55, 58, 61, 64, 67].map(km => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'Polygon' as const, coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ring(c.lng, c.lat, km)] } })) });
-export default function MapView({ venues, later, dark, onPick, friendsAt, city, eventInfo, locked = [], onLocked }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, { i: string; a?: string }[]>; eventInfo?: Record<string, string>; locked?: City[]; onLocked?: (name: string) => void }) {
+const fogData = (holes: Ring[]) => ({ type: 'FeatureCollection' as const, features: [
+  { type: 'Feature' as const, properties: { k: 'shade' }, geometry: { type: 'Polygon' as const, coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ...holes] } },
+  { type: 'Feature' as const, properties: { k: 'edge' }, geometry: { type: 'MultiLineString' as const, coordinates: holes } },
+] });
+export default function MapView({ venues, later, dark, onPick, friendsAt, city, eventInfo, locked = [], onLocked, area }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, { i: string; a?: string }[]>; eventInfo?: Record<string, string>; locked?: City[]; onLocked?: (name: string) => void; area?: Ring[] }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
@@ -98,9 +103,16 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
         return { type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [v.lng, v.lat] }, properties: { step: levelStep(levelFor(count)) } };
       }) };
       // Shade over everywhere that is not open yet, drawn under the crowd glow.
-      if (locked.length && !m.getSource('fog')) {
-        m.addSource('fog', { type: 'geojson', data: fogData(city) });
-        m.addLayer({ id: 'fog', type: 'fill', source: 'fog', paint: { 'fill-color': '#2B2A20', 'fill-opacity': 0.058, 'fill-antialias': false } }, m.getLayer('crowd-halo') ? 'crowd-halo' : undefined);
+      if (locked.length) {
+        const fog = fogData(city.border ? city.border : area?.length ? area : [ring(city.lng, city.lat, 30)]);
+        const fs = m.getSource('fog') as maplibregl.GeoJSONSource | undefined;
+        if (fs) fs.setData(fog);
+        else {
+          const under = m.getLayer('crowd-halo') ? 'crowd-halo' : undefined;
+          m.addSource('fog', { type: 'geojson', data: fog });
+          m.addLayer({ id: 'fog', type: 'fill', source: 'fog', filter: ['==', ['get', 'k'], 'shade'], paint: { 'fill-color': '#2B2A20', 'fill-opacity': 0.5 } }, under);
+          m.addLayer({ id: 'fog-edge', type: 'line', source: 'fog', filter: ['==', ['get', 'k'], 'edge'], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#26241D', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.2, 11, 2.2, 14, 3], 'line-opacity': 0.9 } }, under);
+        }
       }
       const src = m.getSource('crowd') as maplibregl.GeoJSONSource | undefined;
       if (src) src.setData(data);
@@ -164,7 +176,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     if (m.isStyleLoaded()) safe();
     m.on('styledata', safe);
     return () => { m.off('styledata', safe); };
-  }, [venues, later, dark, friendsAt, eventInfo]);
+  }, [venues, later, dark, friendsAt, eventInfo, area]);
 
   return <div ref={el} className="map" />;
 }
