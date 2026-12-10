@@ -160,3 +160,27 @@ div.search { padding-right: 8px; }
 /* A sheet scrolls when its content is taller than the screen; nothing inside it is squeezed to fit. */
 .sheet > * { flex-shrink: 0; }
 .sheet { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+
+/* Profile photos fill the avatar circle. */
+.avatar.photo { background-size: cover; background-position: center; color: transparent; }
+.photo-pick { display: inline-flex; align-items: center; position: relative; overflow: hidden; background: var(--surface); color: var(--text); cursor: pointer; }
+.photo-pick input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; font-size: 0; cursor: pointer; }
+/* Invite card on the You tab. */
+.invite { width: 100%; padding: 16px; text-align: left; }
+.invite-ic { width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; color: #26241D; background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); }
+/* A dot on the Friends tab when a close friend has checked in or made a plan. */
+.tabic { position: relative; display: flex; }
+.tabic i { position: absolute; top: -3px; right: -6px; width: 10px; height: 10px; border-radius: 50%; background: #EDB95A; border: 2px solid var(--ground); }
+/* Cities that are not open yet: listed, but locked. */
+.setting.soon { color: var(--muted); cursor: default; }
+.setting.soon > span:last-child { opacity: .7; }
+.lockic { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--btn-bg); color: #EDB95A; flex-shrink: 0; }
+.livetag { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 5px 9px; border-radius: 10px; color: #26241D; background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); }
+/* On the map a locked city is a dark badge with a gold lock: there, but not open yet. */
+.lockpin { display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px; border-radius: 22px; border: 1px solid rgba(237,185,90,.45); background: rgba(38,36,29,.92); color: #FCF9F2; box-shadow: 0 4px 14px rgba(38,36,29,.35); }
+.lockpin .lk { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #26241D; background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); flex-shrink: 0; }
+.lockpin .txt { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15; }
+.lockpin b { font-family: var(--serif); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.lockpin small { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #EDB95A; }
+.lockpin.hide { display: none; }
+.tag.late { margin-top: 4px; color: var(--friend); border-color: var(--friend); }

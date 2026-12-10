@@ -47,30 +47,37 @@ await as(1); await db.exec(`update profiles set is_public = true where id = auth
 await as(12);
 ok('stranger can read a public profile', (await q(`select * from profiles where id = '${id(1)}'`)).length === 1);
 
-// 4. Friends (not close): see plans, not live location.
+// 4. Friends (not close): see the profile, but not where the person is or where they are going.
 await as(1); await db.exec(`insert into friendships (requester, addressee) values (auth.uid(), '${id(9)}')`);
 await as(9);
 ok('pending request shows nothing yet', (await q(`select * from friends_out()`)).length === 0);
 await db.exec(`update friendships set status = 'accepted' where requester = '${id(1)}' and addressee = auth.uid()`);
 let f = await q(`select * from friends_out()`);
-ok('friend sees the plan but not the live check-in', f.length === 1 && f[0].status === 'going', JSON.stringify(f));
+ok('a plain friend sees neither the plan nor the live check-in', f.length === 0, JSON.stringify(f));
 ok('friend can read the profile', (await q(`select * from profiles where id = '${id(1)}'`)).length === 1);
 
-// 5. Share with all friends: live location appears.
+// 5. Share with all friends: live location and plans appear.
 await as(1); await db.exec(`update profiles set share_live = 'friends' where id = auth.uid()`);
 await as(9);
 ok('friend sees live check-in when shared with all friends', (await q(`select * from friends_out() where status = 'here'`)).length === 1);
 await as(1); await db.exec(`update profiles set share_live = 'close' where id = auth.uid()`);
 
-// 6. Close friends are mutual, and nobody can set the other person's half.
+// 6. Close friends are one-way: the person I mark sees me; I see them only once they mark me back. Nobody can set the other person's half.
 await as(1);
 ok('requester cannot mark the other side close', await fails(`update friendships set addressee_close = true where requester = auth.uid() and addressee = '${id(9)}'`));
 await db.exec(`update friendships set requester_close = true where requester = auth.uid() and addressee = '${id(9)}'`);
+await as(9); await db.exec(`select check_in('v1')`);
+f = await q(`select * from friends_out()`);
+ok('the person I marked close sees where I am and where I am going', f.filter(x => x.status === 'here').length === 1 && f.filter(x => x.status === 'going').length === 1, JSON.stringify(f));
+const feed = await q(`select * from friends_feed()`);
+ok('the feed lists the same activity with the venue name', feed.length === 2 && feed.every(x => x.venue_name === 'Test Club'), JSON.stringify(feed));
+await as(1);
+ok('I do not see them until they mark me back', (await q(`select * from friends_out()`)).length === 0 && (await q(`select * from friends_feed()`)).length === 0);
 await as(9);
-ok('one-sided close does not reveal location', (await q(`select * from friends_out() where status = 'here'`)).length === 0);
 ok('addressee cannot set the requester side', await fails(`update friendships set requester_close = false where addressee = auth.uid()`));
 await db.exec(`update friendships set addressee_close = true where requester = '${id(1)}' and addressee = auth.uid()`);
-ok('mutual close friends see live location', (await q(`select * from friends_out() where status = 'here'`)).length === 1);
+await as(1);
+ok('once they mark me back, I see them too', (await q(`select * from friends_out() where status = 'here'`)).length === 1);
 await as(10);
 ok('requester cannot create a request already marked accepted', await fails(`insert into friendships (requester, addressee, status) values (auth.uid(), '${id(11)}', 'accepted')`));
 ok('requester cannot create a request with the other side marked close', await fails(`insert into friendships (requester, addressee, addressee_close) values (auth.uid(), '${id(11)}', true)`));
@@ -150,6 +157,22 @@ ok('still no entry while far away', (await ent()) === e0);
 await db.exec(`select verify_checkin((select lat from venues where id = 'v2') + 0.0005, (select lng from venues where id = 'v2'))`);
 ok('arriving verifies the check-in and earns the entry', (await ent()) === e0 + 1 && (await q(`select verified from checkins where user_id = auth.uid()`))[0].verified === true);
 ok('cannot mark a check-in verified by hand', await fails(`update checkins set verified = true where user_id = auth.uid()`));
+
+// 11d. Invites: a new person who joined through my link is one entry for me, once, and never by hand.
+await as(11);
+ok('a new profile can claim the invite it came through', (await q(`select claim_invite('@User2') as r`))[0].r === true);
+ok('the same person cannot claim twice', (await q(`select claim_invite('user3') as r`))[0].r === false);
+ok('nobody can invite themselves', await (async () => { await as(12); return (await q(`select claim_invite('user12') as r`))[0].r === false; })());
+ok('an unknown username earns nothing', (await q(`select claim_invite('nobody.here') as r`))[0].r === false);
+ok('cannot add an invite credit by hand', await fails(`insert into invite_credits (invitee, inviter) values (auth.uid(), '${id(2)}')`));
+await as(2);
+ok('the inviter sees one credit and a friend request from the new person', (await q(`select count(*)::int as n from invite_credits`))[0].n === 1 && (await q(`select * from incoming_requests()`)).some(r => r.display_name === 'User 11'));
+await as(3);
+ok("nobody else sees that credit", (await q(`select count(*)::int as n from invite_credits`))[0].n === 0);
+await admin(); await db.exec(`update profiles set created_at = now() - interval '3 days' where id = '${id(12)}'`);
+await as(12);
+ok('an old profile cannot claim an invite', (await q(`select claim_invite('user2') as r`))[0].r === false);
+ok('a profile photo must be a small JPEG', await fails(`update profiles set avatar = 'https://example.com/x.png' where id = auth.uid()`) && !(await fails(`update profiles set avatar = 'data:image/jpeg;base64,AAAA' where id = auth.uid()`)));
 
 // 12. Someone who is not signed in gets nothing.
 await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); set role anon;`);

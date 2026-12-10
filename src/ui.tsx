@@ -4,8 +4,8 @@ export function Meter({ level, width }: { level: Level; width?: number }) {
   const n = levelStep(level);
   return <span className="meter" aria-hidden="true" style={width ? { width } : undefined}>{[0, 1, 2, 3].map(i => <span key={i} className={i < n ? 'on' : ''} />)}</span>;
 }
-export function Avatar({ initials, size = 36, overlap = false }: { initials: string; size?: number; overlap?: boolean }) {
-  return <span className="avatar" aria-hidden="true" style={{ width: size, height: size, marginLeft: overlap ? -10 : 0 }}>{initials}</span>;
+export function Avatar({ initials, src, size = 36, overlap = false }: { initials: string; src?: string; size?: number; overlap?: boolean }) {
+  return <span className={'avatar' + (src ? ' photo' : '')} aria-hidden="true" style={{ width: size, height: size, marginLeft: overlap ? -10 : 0, ...(src ? { backgroundImage: `url(${src})` } : {}) }}>{src ? '' : initials}</span>;
 }
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
 export const Icon = {
@@ -16,5 +16,7 @@ export const Icon = {
   cal: <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" {...stroke}><rect x="4" y="5.5" width="16" height="14" rx="3" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" /></svg>,
   plans: <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" {...stroke}><rect x="4" y="5.5" width="16" height="14" rx="3" /><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4M8.500 14.500l2.300 2.300 4.700-4.600" /></svg>,
   ticket: <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" {...stroke} strokeWidth={1.9}><path d="M4 8.500a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1.700a1.800 1.800 0 0 0 0 3.600v1.700a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1.700a1.800 1.800 0 0 0 0-3.600z" /><path d="M14.500 7v2M14.500 11v2M14.500 15v2" /></svg>,
+  lock: <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" {...stroke} strokeWidth={2}><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></svg>,
+  share: <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" {...stroke} strokeWidth={2}><path d="M12 15V4M8 7.5L12 3.5l4 4M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg>,
   chev: <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" {...stroke} strokeWidth={2}><path d="M9 6l6 6-6 6" /></svg>,
 };

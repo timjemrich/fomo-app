@@ -3,12 +3,16 @@ import MapView from './MapView';
 import { Avatar, Icon, Meter } from './ui';
 import * as api from './backend';
 import { Onboard, SignIn } from './live';
-import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type Friend, type Venue } from './data';
+import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
 
 type Tab = 'explore' | 'plans' | 'friends' | 'you';
-type Kind = 'all' | 'bar' | 'club' | 'afters' | 'event';
-type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'tickets' | 'table' | 'table-sent' | 'drawing' | { friend: Friend };
-const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive'];
+type Kind = 'all' | 'bar' | 'club' | 'event';
+type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'invite' | 'tickets' | 'table' | 'table-sent' | 'drawing' | { friend: Friend };
+const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive', 'avatar', 'seenFeed', 'invite'];
+// The public address people are sent to. Inside the iPhone app the page's own address can be a local one, so it is fixed here.
+const SITE = typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[::1\])/.test(location.hostname) ? location.origin : 'https://fomo-app-black.vercel.app';
+// Arriving through someone's invite link: remember whose it was until the profile exists, and tidy the address bar.
+try { const u = new URL(location.href); const inv = u.searchParams.get('invite'); if (inv) { localStorage.setItem('invite', JSON.stringify(inv.slice(0, 30))); u.searchParams.delete('invite'); history.replaceState(null, '', u.pathname + u.search + u.hash); } } catch { /* no address to read */ }
 const load = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : d; } catch { return d; } };
 const save = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } };
 const tap = () => { try { navigator.vibrate?.(10); } catch { /* no haptics */ } };
@@ -46,7 +50,7 @@ export default function App() {
   const [kind, setKind] = useState<Kind>('all');
   const [sort, setSort] = useState<'busiest' | 'nearest' | 'friends'>('busiest');
   const [open, setOpen] = useState<string | null>(null);
-  const [cityId, setCityId] = useState(() => load('city', 'tampa'));
+  const [cityId, setCityId] = useState(() => { const c = load('city', 'tampa'); return CITIES.some(x => x.id === c && x.live) ? c : 'tampa'; });
   const [sheet, setSheet] = useState<SheetId>(null);
   const [hereAt, setHereAt] = useState<string | null>(null);            // venue I am checked in at
   const [plans, setPlans] = useState<Record<string, boolean>>({});      // "venueId@day" I said I am going to
@@ -66,6 +70,11 @@ export default function App() {
   const [calMonth, setCalMonth] = useState(0);                          // months ahead of the current one shown on the calendar
   const [calDay, setCalDay] = useState(() => api.localDay());           // the day picked on the calendar
   const [liveNights, setLiveNights] = useState(0);
+  const [liveInvites, setLiveInvites] = useState(0);                    // people who joined through my link this month
+  const [avatar, setAvatar] = useState<string>(() => load('avatar', ''));
+  const [feed, setFeed] = useState<FeedItem[]>([]);                     // activity from people who share with me
+  const [unseen, setUnseen] = useState(0);                              // new activity since I last opened Friends
+  const firstFeed = useRef(true);
   const [verified, setVerified] = useState(false);   // has my current check-in been confirmed at the venue?
   const [note, setNote] = useState('');
   const [nightDays, setNightDays] = useState<string[]>(() => load('entries', []));   // sample mode: "day|venue" I checked in at
@@ -80,8 +89,9 @@ export default function App() {
   const [draft, setDraft] = useState(me);
   const [profileVis, setProfileVis] = useState<'friends' | 'public'>(() => load('profileVis', 'friends'));
   const [shareLive, setShareLive] = useState<'close' | 'friends'>(() => load('shareLive', 'close'));
-  const sees = (f: Friend) => f.close || !!f.shareLive; // can I see where this friend is tonight?
-  const city = CITIES.find(c => c.id === cityId) ?? CITIES[0];
+  const sees = (f: Friend) => f.close || !!f.shareLive; // can I see where this friend is tonight? (they marked me close, or share with all friends)
+  const iShare = (f: Friend) => f.myClose ?? f.close;   // have I marked them close, so they can see me?
+  const city = CITIES.find(c => c.id === cityId && c.live) ?? CITIES[0];
   const [real, setReal] = useState<Record<string, Venue[]>>({});
   useEffect(() => { let on = true; if (!real[city.id]) fetchRealVenues(city).then(v => { if (on && v.length) setReal(r => ({ ...r, [city.id]: v })); }); return () => { on = false; }; }, [city.id]);
 
@@ -102,28 +112,30 @@ export default function App() {
   const events = useMemo<EventItem[]>(() => L ? (liveEvents[city.id] ?? []) : city.venues.filter(v => v.tonight).map(v => ({ id: v.id, venueId: v.id, venue: v.name, city: city.id, title: v.tonight!.title, lineup: v.tonight!.lineup, day: api.localDay(0), time: v.tonight!.time, category: 'party', featured: v.tonight!.featured })), [liveEvents, city]);
   // On the map, the Events filter shows every place with something coming up, labelled with the date of its next event.
   const eventInfo = useMemo(() => { const m: Record<string, string> = {}; const t = api.localDay(); for (const e of events) if (e.day >= t && !m[e.venueId]) m[e.venueId] = e.day === t ? 'Today' : new Date(e.day + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); return m; }, [events]);
-  const venues = useMemo<Venue[]>(() => cityAll.filter(v => kind === 'all' || (kind === 'event' ? !!eventInfo[v.id] || !!v.tonight : v.type === kind)), [cityAll, kind, eventInfo]);
+  const venues = useMemo<Venue[]>(() => cityAll.filter(v => kind === 'all' || (kind === 'event' ? !!eventInfo[v.id] || !!v.tonight : kind === 'club' ? v.type === 'club' || v.type === 'afters' : v.type === kind)), [cityAll, kind, eventInfo]);
   const found = useMemo(() => { const t = q.trim().toLowerCase(); return t ? cityAll.filter(v => v.name.toLowerCase().includes(t)).sort((a, b) => Number(b.name.toLowerCase().startsWith(t)) - Number(a.name.toLowerCase().startsWith(t)) || a.name.localeCompare(b.name)).slice(0, 40) : []; }, [q, cityAll]);
   const offsetOf = (iso: string) => Math.round((new Date(iso + 'T00:00:00').getTime() - new Date(api.localDay() + 'T00:00:00').getTime()) / 864e5);
-  const goTo = (cityOf: string, venueId: string, iso: string) => { const o = Math.max(0, offsetOf(iso)); if (cityOf && cityOf !== city.id && CITIES.some(c => c.id === cityOf)) goCity(cityOf); setDay(o); setLater(o > 0); setTab('explore'); setQ(''); setOpen(venueId); };
+  const goTo = (cityOf: string, venueId: string, iso: string) => { const o = Math.max(0, offsetOf(iso)); const dest = CITIES.find(c => c.id === cityOf); if (dest && !dest.live) { setNote(`${dest.name.split(',')[0]} is coming soon.`); return; } if (dest && cityOf !== city.id) goCity(cityOf); setDay(o); setLater(o > 0); setTab('explore'); setQ(''); setOpen(venueId); };
   // My calendar: everything I said I am going to, soonest first.
   const myPlans = useMemo(() => L ? planList : Object.keys(plans).filter(k => plans[k]).map(k => { const [id, o] = k.split('@'); const c = CITIES.find(x => x.venues.some(v => v.id === id)); return { venue_id: id, day: api.localDay(Number(o)), name: c?.venues.find(v => v.id === id)?.name ?? '', city: c?.id ?? '' }; }).sort((a, b) => a.day.localeCompare(b.day)), [planList, plans]);
   const MAX_ENTRIES = 30;
   const month = new Date().toLocaleDateString('en-US', { month: 'long' });
-  const entries = Math.min(MAX_ENTRIES, L ? liveNights : nightDays.filter(d => d.slice(0, 7) === api.localDay().slice(0, 7)).length);
+  const invited = L ? liveInvites : 0;
+  const entries = Math.min(MAX_ENTRIES, L ? liveNights + liveInvites : nightDays.filter(d => d.slice(0, 7) === api.localDay().slice(0, 7)).length);
   const count = (v: Venue) => later ? v.goingTonight : v.hereNow;
   const today = day === 0;
   // Friends' live spots only apply to today; other dates show who has a plan for that date (none in the sample data).
   const friendsAt = (id: string) => today ? friends.filter(f => f.venueId === id && sees(f)) : [];
   const sorted = useMemo(() => [...venues].sort((a, b) => sort === 'nearest' ? a.miles - b.miles : sort === 'friends' ? friendsAt(b.id).length - friendsAt(a.id).length || count(b) - count(a) : count(b) - count(a)), [venues, sort, later, friends, day]);
   const allVenues = L ? Object.values(liveVenues).flat() : CITIES.flatMap(c => c.venues);
-  const goCity = (id: string) => { setCityId(id); save('city', id); };
+  const goCity = (id: string) => { if (!CITIES.some(c => c.id === id && c.live)) return; setCityId(id); save('city', id); };
   const out = today ? friends.filter(f => f.venueId && sees(f) && (L ? venues : city.venues).some(v => v.id === f.venueId)) : [];
   const topSpot = [...venues].sort((x, y) => friendsAt(y.id).length - friendsAt(x.id).length)[0];
-  const friendsOnMap = useMemo(() => { const m: Record<string, string[]> = {}; out.forEach(f => { (m[f.venueId!] ??= []).push(f.initials); }); return m; }, [friends, city, day, venues]);
+  const friendsOnMap = useMemo(() => { const m: Record<string, { i: string; a?: string }[]> = {}; out.forEach(f => { (m[f.venueId!] ??= []).push({ i: f.initials, a: f.avatar }); }); return m; }, [friends, city, day, venues]);
+  const locked = useMemo(() => CITIES.filter(c => !c.live), []);
   const venue = cityAll.find(v => v.id === open) ?? null;
   const name = (id?: string) => allVenues.find(v => v.id === id)?.name ?? '';
-  const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['afters', 'Afters'], ['event', 'Events']] as const;
+  const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['event', 'Events']] as const;
   const SORTS = { busiest: 'Busiest', nearest: 'Nearest', friends: 'Friends there' } as const;
   const close = () => setSheet(null);
   // ---- Live backend sync ----
@@ -136,10 +148,13 @@ export default function App() {
       if (!prof && !(await api.accountExists())) { await api.signOut(); return; } // stale sign-in from a removed account: back to the sign-in screen
       setHasProfile(!!prof);
       if (!prof) return;
-      setMe({ name: prof.display_name, handle: prof.handle ?? '' }); setGhost(prof.ghost); setShareLive(prof.share_live); setProfileVis(prof.is_public ? 'public' : 'friends'); setHours(prof.checkout_mode === 'close' ? 0 : prof.checkin_hours);
+      setMe({ name: prof.display_name, handle: prof.handle ?? '' }); setAvatar(prof.avatar ?? ''); setGhost(prof.ghost); setShareLive(prof.share_live); setProfileVis(prof.is_public ? 'public' : 'friends'); setHours(prof.checkout_mode === 'close' ? 0 : prof.checkin_hours);
+      // Joined through someone's link: credit them once, now that the profile exists.
+      const inv = load('invite', ''); if (inv) { save('invite', ''); try { await api.claimInvite(inv); } catch { /* the link was not valid; nothing to credit */ } }
       const dayIso = api.localDay(day);
-      const [vs, fr, rq, here, pl, ev, nm] = await Promise.all([api.loadCity(city.id, dayIso), api.listFriends(dayIso), api.incomingRequests(), api.myCheckin(), api.myPlans(), api.loadEvents(city.id), api.entriesThisMonth()]);
-      setLiveNights(nm);
+      const [vs, fl, rq, here, pl, ev, nm, iv] = await Promise.all([api.loadCity(city.id, dayIso), api.listFriends(dayIso), api.incomingRequests(), api.myCheckin(), api.myPlans(), api.loadEvents(city.id), api.entriesThisMonth(), api.invitesThisMonth()]);
+      const fr = fl.friends;
+      setLiveNights(nm); setLiveInvites(iv); noticeFeed(fl.feed);
       setLiveEvents(m => ({ ...m, [city.id]: ev })); setPlanList(pl);
       setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: STEP[v.level], goingTonight: v.going ?? 0, tonight: v.tonight })) }));
       setFriends(fr); setRequests(rq); setHereAt(here?.venueId ?? null); setVerified(!!here?.verified);
@@ -148,6 +163,21 @@ export default function App() {
       setPlans(Object.fromEntries(pl.map(p => [`${p.venue_id}@${Math.round((new Date(p.day + 'T00:00:00').getTime() - today0) / 864e5)}`, true])));
     } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reach the server.'); }
   };
+  // New activity from people who share with me. While the app is open it shows as a short message; either way the Friends tab gets a dot.
+  const noticeFeed = (items: FeedItem[]) => {
+    const t = api.localDay(); const now = items.filter(x => x.status === 'here' || x.day >= t);
+    setFeed(now);
+    const key = (x: FeedItem) => `${x.friendId}|${x.venueId}|${x.status === 'here' ? 'here' : x.day}`;
+    const seen = new Set(load<string[]>('seenFeed', [])); const fresh = now.filter(x => !seen.has(key(x)));
+    save('seenFeed', now.map(key));
+    if (fresh.length) {
+      if (tabRef.current !== 'friends') setUnseen(n => n + fresh.length);
+      if (!firstFeed.current) { const x = fresh[0]; setNote(fresh.length > 1 ? `${fresh.length} updates from your close friends` : x.status === 'here' ? `${x.name} just checked in at ${x.venue}` : `${x.name} is going to ${x.venue} ${x.day === t ? 'tonight' : 'on ' + new Date(x.day + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`); }
+    }
+    firstFeed.current = false;
+  };
+  const tabRef = useRef<Tab>('explore'); tabRef.current = tab;
+  useEffect(() => { if (tab === 'friends') setUnseen(0); }, [tab]);
   useEffect(() => { if (!L) return; return api.onAuth(setSignedIn); }, []);
   useEffect(() => { refresh(); }, [signedIn, city.id, day]);
   useEffect(() => { if (!L || !signedIn) return; const t = setInterval(refresh, 30000); return () => clearInterval(t); }, [signedIn, city.id, day]);
@@ -189,13 +219,31 @@ export default function App() {
   };
   const removeFriend = (f: Friend, block: boolean) => { if (L) run(() => block ? api.block(f.id) : api.removeFriend(f.id)); else setFriends(x => x.filter(q => q.id !== f.id)); if (block) setBlocked(x => [...x, f]); close(); };
   const patchMe = (p: Parameters<typeof api.saveMe>[0]) => { if (L) run(() => api.saveMe(p)); };
+  // A profile photo is cropped to a small square on the phone before it is saved, so the original never leaves the device.
+  const pickPhoto = (file?: File | null) => {
+    if (!file) return;
+    const url = URL.createObjectURL(file); const img = new Image();
+    img.onload = () => {
+      const size = 160, c = document.createElement('canvas'); c.width = c.height = size; const k = Math.min(img.width, img.height);
+      c.getContext('2d')!.drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, size, size); URL.revokeObjectURL(url);
+      const data = c.toDataURL('image/jpeg', 0.82); setAvatar(data); save('avatar', data); patchMe({ avatar: data });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); setErr('That photo could not be read. Try another one.'); };
+    img.src = url;
+  };
+  const inviteUrl = `${SITE}/${me.handle ? '?invite=' + encodeURIComponent(me.handle) : ''}`;
+  const shareInvite = async () => {
+    tap(); const text = 'Come find me on FOMO. See where everyone is going tonight.';
+    try { if (navigator.share) { await navigator.share({ title: 'FOMO', text, url: inviteUrl }); return; } } catch { return; /* closed the share sheet */ }
+    try { await navigator.clipboard.writeText(inviteUrl); setNote('Invite link copied.'); } catch { setNote(inviteUrl); }
+  };
   const deleteAccount = async (erase = false) => { if (L) { try { if (erase) await api.deleteMe(); await api.signOut(); } catch (e) { if (erase) { setErr(e instanceof Error ? e.message : 'Could not delete the account. Try again.'); return; } } } KEYS.forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } }); window.location.reload(); };
 
   return (
     <div className="app">
       {tab === 'explore' && (
         <div className="explore">
-          <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} eventInfo={kind === 'event' ? eventInfo : undefined} />
+          <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} eventInfo={kind === 'event' ? eventInfo : undefined} locked={locked} onLocked={n => setNote(`${n} is coming soon.`)} />
           <div className="controls">
             <div className="search">{Icon.search}<input className="grow searchin" type="search" enterKeyHint="search" aria-label={`Search places in ${city.name}`} placeholder={`Search ${city.name}`} value={q} onChange={e => setQ(e.target.value)} />{q ? <button className="citybtn" onClick={() => setQ('')}>Clear</button> : <button className="citybtn" onClick={() => setSheet('city')}>Change city</button>}</div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -218,7 +266,7 @@ export default function App() {
               {found.length === 0 && <p className="muted" style={{ fontSize: 14, padding: 16 }}>No place by that name in {city.name} yet.</p>}
               {found.map(v => (
                 <button key={v.id} className="card vrow" onClick={() => { setOpen(v.id); setQ(''); }}>
-                  <span className="row" style={{ justifyContent: 'space-between' }}><span className="col grow" style={{ gap: 3 }}><span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{v.name}</span><span className="muted" style={{ fontSize: 13 }}>{v.kind}</span></span><span style={{ fontSize: 14, fontWeight: 600, color: levelFor(count(v)) === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{levelFor(count(v))}</span></span>
+                  <span className="row" style={{ justifyContent: 'space-between' }}><span className="col grow" style={{ gap: 3 }}><span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{v.name}</span><span className="muted" style={{ fontSize: 13 }}>{v.kind}{v.late ? ' · Open late' : ''}</span></span><span style={{ fontSize: 14, fontWeight: 600, color: levelFor(count(v)) === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{levelFor(count(v))}</span></span>
                 </button>
               ))}
             </div>
@@ -253,10 +301,10 @@ export default function App() {
                 return (
                   <button key={v.id} className="card vrow" onClick={() => setOpen(v.id)}>
                     <span className="row" style={{ justifyContent: 'space-between' }}>
-                      <span className="col grow" style={{ gap: 3 }}><span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{v.name}</span><span className="muted" style={{ fontSize: 13 }}>{v.kind} · {v.miles} mi</span>{v.tonight && <span style={{ fontSize: 13, fontWeight: 500 }}>{v.tonight.title} · {v.tonight.lineup[0]}{v.tonight.lineup.length > 1 ? ` +${v.tonight.lineup.length - 1}` : ''}</span>}</span>
+                      <span className="col grow" style={{ gap: 3 }}><span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{v.name}</span><span className="muted" style={{ fontSize: 13 }}>{v.kind} · {v.miles} mi{v.late ? ' · Open late' : ''}</span>{v.tonight && <span style={{ fontSize: 13, fontWeight: 500 }}>{v.tonight.title} · {v.tonight.lineup[0]}{v.tonight.lineup.length > 1 ? ` +${v.tonight.lineup.length - 1}` : ''}</span>}</span>
                       <span className="col" style={{ alignItems: 'flex-end', gap: 7 }}><span style={{ fontSize: 14, fontWeight: 600, color: level === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{later ? goingLabel(count(v)) : level}</span><Meter level={level} width={84} /></span>
                     </span>
-                    {fs.length > 0 && <span className="row" style={{ gap: 8, fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}><span className="row" style={{ gap: 0 }}>{fs.map((f, i) => <Avatar key={f.id} initials={f.initials} size={32} overlap={i > 0} />)}</span>{fs.map(f => f.name).join(' and ')} {fs.every(f => f.status === 'here') ? (fs.length > 1 ? 'are here' : 'is here') : `going at ${fs[0].goingAt}`}</span>}
+                    {fs.length > 0 && <span className="row" style={{ gap: 8, fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}><span className="row" style={{ gap: 0 }}>{fs.map((f, i) => <Avatar key={f.id} initials={f.initials} src={f.avatar} size={32} overlap={i > 0} />)}</span>{fs.map(f => f.name).join(' and ')} {fs.every(f => f.status === 'here') ? (fs.length > 1 ? 'are here' : 'is here') : fs[0].goingAt ? `going at ${fs[0].goingAt}` : (fs.length > 1 ? 'are going' : 'is going')}</span>}
                   </button>
                 );
               })}
@@ -265,8 +313,8 @@ export default function App() {
           {!q.trim() && view === 'map' && <button className={'balance' + (out.length > 0 && topSpot ? ' up' : '')} onClick={() => setSheet('drawing')} aria-label={`${entries} entries in the ${month} drawing`}><svg aria-hidden="true" width="44" height="30" viewBox="0 0 44 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M5 2h34a3 3 0 0 1 3 3v5.500a4.500 4.500 0 0 0 0 9V25a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-5.500a4.500 4.500 0 0 0 0-9V5a3 3 0 0 1 3-3z" /></svg><b>{entries}</b></button>}
           {!q.trim() && view === 'map' && out.length > 0 && topSpot && (
             <button className="card friends-card" onClick={() => setTab('friends')}>
-              <span className="row" style={{ gap: 0 }}>{out.slice(0, 3).map((f, i) => <Avatar key={f.id} initials={f.initials} overlap={i > 0} />)}</span>
-              <span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>{out.length} friend{out.length > 1 ? 's are' : ' is'} out</span><span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>{friendsAt(topSpot.id).length} at {topSpot.name}</span></span>
+              <span className="row" style={{ gap: 0 }}>{out.slice(0, 3).map((f, i) => <Avatar key={f.id} initials={f.initials} src={f.avatar} overlap={i > 0} />)}</span>
+              <span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>{out.length} close friend{out.length > 1 ? 's are' : ' is'} out</span><span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>{friendsAt(topSpot.id).length} at {topSpot.name}</span></span>
               <span className="muted">{Icon.chev}</span>
             </button>
           )}
@@ -334,40 +382,50 @@ export default function App() {
 
       {tab === 'friends' && (
         <div className="screen">
-          <div className="row" style={{ justifyContent: 'space-between' }}><h1 className="h1">Friends</h1><button className="chip" style={{ background: 'var(--surface)', color: 'var(--text)' }} onClick={() => setSheet('add')}>Add</button></div>
-          <section className="col" style={{ gap: 8 }}>
-            <h2 className="h2">Out tonight</h2>
-            {friends.filter(f => f.venueId && !f.plan && sees(f)).length === 0 && <p className="muted" style={{ fontSize: 14 }}>Nobody is out yet.</p>}
-            {friends.filter(f => f.venueId && !f.plan && sees(f)).map(f => (
-              <div key={f.id} className="row" style={{ minHeight: 56 }}>
-                <button className="row grow" style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', minHeight: 56 }} onClick={() => { const c = CITIES.find(c => c.venues.some(v => v.id === f.venueId)); if (c) goCity(c.id); setDay(0); setKind('all'); setTab('explore'); setOpen(f.venueId!); }}>
-                  <Avatar initials={f.initials} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{name(f.venueId)}</span></span>
-                  <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>{f.status === 'here' ? 'Here now' : `Going at ${f.goingAt}`}</span>
-                </button>
-              </div>
-            ))}
-          </section>
-          {friends.some(f => f.plan) && <section className="col" style={{ gap: 8 }}>
-            <h2 className="h2">Planning ahead</h2>
-            {friends.filter(f => f.plan).map(f => <button key={f.id} className="row" style={{ minHeight: 56, border: 0, background: 'none', padding: 0, textAlign: 'left' }} onClick={() => setSheet({ friend: f })}><Avatar initials={f.initials} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.plan}</span></span><span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>Going</span></button>)}
-          </section>}
+          <div className="row" style={{ justifyContent: 'space-between' }}><h1 className="h1">Friends</h1><span className="row" style={{ gap: 8 }}><button className="chip" style={{ background: 'var(--surface)', color: 'var(--text)' }} onClick={() => setSheet('invite')}>Invite</button><button className="chip" style={{ background: 'var(--surface)', color: 'var(--text)' }} onClick={() => setSheet('add')}>Add</button></span></div>
+          {(() => {
+            // Live: the activity list from the database. Sample: the same picture built from the sample friends.
+            const t = api.localDay(); const by = new Map(friends.map(f => [f.id, f]));
+            type Row = { f: Friend; venueId: string; venue: string; city: string; day: string; here: boolean; plan?: string; at?: string };
+            const rows: Row[] = L ? feed.flatMap(x => { const f = by.get(x.friendId); return f ? [{ f, venueId: x.venueId, venue: x.venue, city: x.city, day: x.day, here: x.status === 'here' }] : []; })
+              : friends.filter(f => f.venueId && sees(f)).map(f => ({ f, venueId: f.venueId!, venue: name(f.venueId), city: CITIES.find(c => c.venues.some(v => v.id === f.venueId))?.id ?? '', day: t, here: f.status === 'here' && !f.plan, plan: f.plan, at: f.goingAt }));
+            const tonight = rows.filter(r => !r.plan && (r.here || r.day <= t)).sort((x, y) => Number(y.here) - Number(x.here));
+            const ahead = rows.filter(r => !!r.plan || (!r.here && r.day > t)).sort((x, y) => x.day.localeCompare(y.day));
+            const dayName = (d: string) => offsetOf(d) === 1 ? 'Tomorrow' : new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+            const line = (r: Row, k: string, right: string, sub: string) => (
+              <button key={k} className="row" style={{ border: 0, background: 'none', padding: 0, textAlign: 'left', minHeight: 56, width: '100%' }} onClick={() => { setKind('all'); goTo(r.city, r.venueId, r.day); }}>
+                <Avatar initials={r.f.initials} src={r.f.avatar} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{r.f.name}</span><span className="muted" style={{ fontSize: 13 }}>{sub}</span></span>
+                <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)', whiteSpace: 'nowrap' }}>{right}</span>
+              </button>);
+            return (<>
+              <section className="col" style={{ gap: 8 }}>
+                <h2 className="h2">Out tonight</h2>
+                {tonight.length === 0 && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{friends.some(sees) ? 'Nobody is out yet.' : 'When a friend adds you as a close friend, you will see where they are going here.'}</p>}
+                {tonight.map((r, i) => line(r, 't' + i, r.here ? 'Here now' : r.at ? `Going at ${r.at}` : 'Going tonight', r.venue))}
+              </section>
+              {ahead.length > 0 && <section className="col" style={{ gap: 8 }}>
+                <h2 className="h2">Coming up</h2>
+                {ahead.map((r, i) => line(r, 'a' + i, 'Going', r.plan ? r.plan : `${r.venue} · ${dayName(r.day)}`))}
+              </section>}
+            </>);
+          })()}
           {requests.map(r => (
             <section key={r.id} className="card col" style={{ gap: 12, padding: 16 }}>
               <h2 className="h2">Friend request</h2>
-              <div className="row"><Avatar initials={r.initials} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{r.name}</span><span className="muted" style={{ fontSize: 13 }}>@{r.handle}</span></span></div>
+              <div className="row"><Avatar initials={r.initials} src={r.avatar} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{r.name}</span><span className="muted" style={{ fontSize: 13 }}>@{r.handle}</span></span></div>
               <div className="row" style={{ gap: 10 }}>
                 <button className="btn" style={{ height: 46 }} onClick={() => { tap(); if (L) run(() => api.acceptFriend(r.id)); else { setFriends(x => [...x, r]); setRequests(x => x.filter(q => q.id !== r.id)); } }}>Accept</button>
                 <button className="btn ghost" style={{ height: 46 }} onClick={() => { if (L) run(() => api.declineFriend(r.id)); else setRequests(x => x.filter(q => q.id !== r.id)); }}>Decline</button>
               </div>
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>Friends see your profile and the plans you share. Only close friends see where you are tonight.</p>
+              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>Friends see your profile. Only the people you add as close friends see where you are and where you are going.</p>
             </section>
           ))}
           <section className="col" style={{ gap: 4 }}>
             <h2 className="h2" style={{ marginBottom: 4 }}>All friends · {friends.length}</h2>
             {friends.map(f => (
               <button key={f.id} className="row" style={{ minHeight: 56, border: 0, background: 'none', padding: 0, textAlign: 'left' }} onClick={() => setSheet({ friend: f })}>
-                <Avatar initials={f.initials} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>@{f.handle}</span></span>
-                {f.close && <span className="tag" style={{ alignSelf: 'center', color: 'var(--friend)', borderColor: 'var(--friend)' }}>Close</span>}
+                <Avatar initials={f.initials} src={f.avatar} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>@{f.handle}{iShare(f) && !f.close ? ' · has not shared back yet' : !iShare(f) && f.close ? ' · shares with you' : ''}</span></span>
+                {iShare(f) && <span className="tag" style={{ alignSelf: 'center', color: 'var(--friend)', borderColor: 'var(--friend)' }}>Close</span>}
                 <span className="muted">{Icon.chev}</span>
               </button>
             ))}
@@ -383,7 +441,7 @@ export default function App() {
         <div className="screen">
           <h1 className="h1">You</h1>
           <button className="card row" style={{ padding: 16, textAlign: 'left', width: '100%' }} onClick={() => { setDraft(me); setSheet('edit-profile'); }}>
-            <Avatar initials={(me.name || 'You').slice(0, 2).toUpperCase()} size={56} />
+            <Avatar initials={(me.name || 'You').slice(0, 2).toUpperCase()} src={avatar || undefined} size={56} />
             <span className="col grow" style={{ gap: 2 }}><span className="serif" style={{ fontSize: 22, fontWeight: 600 }}>{me.name || 'Add your name'}</span><span className="muted" style={{ fontSize: 14 }}>{me.handle ? '@' + me.handle : 'Choose a username'} · {friends.length} friends</span></span>
             <span className="muted" style={{ fontSize: 14 }}>Edit</span>
           </button>
@@ -395,17 +453,22 @@ export default function App() {
             <span className="pips" aria-hidden="true">{Array.from({ length: MAX_ENTRIES }, (_, i) => <span key={i} className={i < entries ? 'on' : ''} />)}</span>
             <span style={{ fontSize: 13, lineHeight: 1.5, fontWeight: 500 }}>{entries >= MAX_ENTRIES ? `Maxed out for ${month}. See you out there.` : entries === 0 ? 'Every check-in is an entry. Your first one is a tap away.' : `Every check-in is an entry. ${MAX_ENTRIES - entries} more to max out.`}</span>
           </button>
+          <button className="card row invite" onClick={() => setSheet('invite')}>
+            <span className="invite-ic">{Icon.share}</span>
+            <span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 600 }}>Invite friends, earn entries</span><span className="muted" style={{ fontSize: 13, lineHeight: 1.4 }}>{invited > 0 ? `${invited} joined through your link this month.` : 'One entry for every friend who joins through your link.'}</span></span>
+            <span className="muted">{Icon.chev}</span>
+          </button>
           <button className="btn ghost" onClick={() => setSheet('my-profile')}>See my profile as friends see it</button>
           <section className="card col" style={{ gap: 12, padding: 18 }}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <label htmlFor="ghost" style={{ fontSize: 18, fontWeight: 600 }}>Ghost mode</label>
               <button id="ghost" className="switch" role="switch" aria-checked={ghost} onClick={() => { tap(); setGhost(g => { save('ghost', !g); patchMe({ ghost: !g }); return !g; }); }}><span aria-hidden="true" /></button>
             </div>
-            <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{ghost ? 'On. Nobody sees your name, close friends included. You still count toward the crowd.' : (shareLive === 'close' ? 'Off. Close friends see your name at venues.' : 'Off. All your friends see your name at venues.') + ' Everyone else only sees the crowd.'}</p>
+            <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{ghost ? 'On. Nobody sees your name, close friends included. You still count toward the crowd.' : (shareLive === 'close' ? 'Off. The people you added as close friends see where you are and where you are going.' : 'Off. All your friends see where you are and where you are going.') + ' Everyone else only sees the crowd.'}</p>
           </section>
           <section className="card col" style={{ overflow: 'hidden' }}>
-            <button className="setting" onClick={() => setShareLive(v => { const n = v === 'close' ? 'friends' : 'close'; save('shareLive', n); patchMe({ share_live: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees where I am</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Your name at a venue when you check in</span></span><span className="muted" style={{ fontSize: 14 }}>{ghost ? 'Nobody' : shareLive === 'close' ? 'Close friends' : 'All friends'}</span></button>
-            <button className="setting" onClick={() => setProfileVis(v => { const n = v === 'friends' ? 'public' : 'friends'; save('profileVis', n); patchMe({ is_public: n === 'public' }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees my profile</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Name, favorite spots and shared plans</span></span><span className="muted" style={{ fontSize: 14 }}>{profileVis === 'friends' ? 'Friends' : 'Everyone'}</span></button>
+            <button className="setting" onClick={() => setShareLive(v => { const n = v === 'close' ? 'friends' : 'close'; save('shareLive', n); patchMe({ share_live: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees where I am</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Your check-ins and the plans you make</span></span><span className="muted" style={{ fontSize: 14 }}>{ghost ? 'Nobody' : shareLive === 'close' ? 'Close friends' : 'All friends'}</span></button>
+            <button className="setting" onClick={() => setProfileVis(v => { const n = v === 'friends' ? 'public' : 'friends'; save('profileVis', n); patchMe({ is_public: n === 'public' }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees my profile</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Name, photo and favorite spots</span></span><span className="muted" style={{ fontSize: 14 }}>{profileVis === 'friends' ? 'Friends' : 'Everyone'}</span></button>
             <button className="setting" onClick={() => setHours(h => { const n = h === 0 ? 2 : h === 2 ? 3 : h === 3 ? 4 : 0; save('checkout', n); patchMe(n === 0 ? { checkout_mode: 'close' } : { checkout_mode: 'hours', checkin_hours: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Check-ins end</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>When you stop showing at a venue</span></span><span className="muted" style={{ fontSize: 14 }}>{hours === 0 ? 'When it closes' : `After ${hours} hours`}</span></button>
             <button className="setting" onClick={() => setSheet('nights')}><span>My nights</span><span className="muted" style={{ fontSize: 14 }}>Private</span></button>
             <button className="setting" onClick={() => setSheet('blocked')}><span>Blocked people</span><span className="muted" style={{ fontSize: 14 }}>{blocked.length || ''}</span></button>
@@ -419,7 +482,7 @@ export default function App() {
 
       <nav className="tabbar" aria-label="Main">
         {([['explore', 'Explore', Icon.map], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
-          <button key={id} className="tab" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>{icon}{label}</button>
+          <button key={id} className="tab" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><span className="tabic">{icon}{id === 'friends' && unseen > 0 && <i aria-label={`${unseen} new`} />}</span>{label}</button>
         ))}
       </nav>
 
@@ -429,7 +492,7 @@ export default function App() {
           <div className="scrim" onClick={() => setOpen(null)} />
           <div className="sheet" role="dialog" aria-label={venue.name}>
             <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
-            <div className="col" style={{ gap: 6 }}><h1 className="serif" style={{ fontSize: 30, fontWeight: 600, letterSpacing: -0.4 }}>{venue.name}</h1><p className="muted" style={{ fontSize: 14 }}>{venue.kind} · {venue.miles} mi away{venue.closes !== 'late' && ` · Open until ${venue.closes}`}</p></div>
+            <div className="col" style={{ gap: 6 }}><h1 className="serif" style={{ fontSize: 30, fontWeight: 600, letterSpacing: -0.4 }}>{venue.name}</h1><p className="muted" style={{ fontSize: 14 }}>{venue.kind} · {venue.miles} mi away{venue.closes !== 'late' && ` · Open until ${venue.closes}`}</p>{venue.late && <span className="tag late">Open late</span>}</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Right now</span><span style={{ fontSize: 20, fontWeight: 600, color: level === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{level}</span><Meter level={level} /></div>
               <div className="stat"><span className="muted" style={{ fontSize: 12 }}>{today ? 'Later tonight' : dayShort(day)}</span><span style={{ fontSize: 20, fontWeight: 600 }}>{goingLabel(venue.goingTonight)}</span><span className="muted" style={{ fontSize: 12 }}>{venue.closes !== 'late' ? `Open until ${venue.closes}` : 'Plans made so far'}</span></div>
@@ -454,14 +517,14 @@ export default function App() {
             </div>}
             {!today && <div className="stat"><span className="muted" style={{ fontSize: 13 }}>The lineup for this date has not been announced yet.</span></div>}
             {fs.length > 0 && <div className="col" style={{ gap: 12 }}>
-              <h2 style={{ fontSize: 13, fontWeight: 600, color: 'var(--friend)' }}>Friends here</h2>
-              {fs.map(f => <div key={f.id} className="row"><Avatar initials={f.initials} size={40} /><span className="grow" style={{ fontSize: 15, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.status === 'here' ? 'Here now' : `Going at ${f.goingAt}`}</span></div>)}
+              <h2 style={{ fontSize: 13, fontWeight: 600, color: 'var(--friend)' }}>Close friends here</h2>
+              {fs.map(f => <div key={f.id} className="row"><Avatar initials={f.initials} src={f.avatar} size={40} /><span className="grow" style={{ fontSize: 15, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.status === 'here' ? 'Here now' : f.goingAt ? `Going at ${f.goingAt}` : 'Going'}</span></div>)}
             </div>}
             <div className="col" style={{ gap: 10 }}>
               {today && <button className={'btn' + (here ? ' on' : '')} aria-pressed={here} onClick={() => checkIn(venue)}>{here ? `${L && !verified ? 'Checked in' : "You're here"} · ${hours === 0 ? (venue.closes !== 'late' ? `until it closes at ${venue.closes}` : 'until it closes') : `for ${hours} hours`} · tap to leave` : 'Check in'}</button>}
               {today && here && L && !verified && <button className="btn ghost" onClick={() => arrive(true)}>I'm here now · count my entry</button>}
               <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : 'Close friends see your name. Everyone else only sees the crowd.'}</p>
+              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
             </div>
           </div>
         </>);
@@ -474,17 +537,30 @@ export default function App() {
         </div>
         <div className="col" style={{ gap: 12, fontSize: 15, lineHeight: 1.5 }}>
           <p><b>One check-in, one entry.</b> Check in whenever you like, even on the way. The entry counts once FOMO confirms you got there.</p>
+          <p><b>Invite a friend, get an entry.</b> Each person who joins through your link counts as one more.{invited > 0 ? ` You have ${invited} from invites this month.` : ''}</p>
           <p><b>Up to {MAX_ENTRIES} a month.</b> Entries reset on the first.</p>
           <p><b>Free to enter.</b> No purchase is ever needed. Prize and official rules will be posted here before the first drawing.</p>
         </div>
-        <button className="btn" onClick={close}>Got it</button>
+        <button className="btn" onClick={() => setSheet('invite')}>Invite friends</button>
+        <button className="btn ghost" onClick={close}>Got it</button>
       </Sheet>}
 
-      {sheet === 'city' && <Sheet title="Where to?" sub="See what is happening anywhere, tonight or on a date you pick." onClose={close}>
+      {sheet === 'invite' && <Sheet title="Invite friends" sub="Send your link. When someone joins through it, you get one entry in this month's drawing and they land in your friend requests." onClose={close}>
+        <div className="stat" style={{ gap: 6 }}><span className="muted" style={{ fontSize: 12 }}>Your link</span><span style={{ fontSize: 15, fontWeight: 600, wordBreak: 'break-all' }}>{inviteUrl.replace(/^https?:\/\//, '')}</span></div>
+        <div className="stat" style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }}><span className="serif" style={{ fontSize: 34, fontWeight: 600, lineHeight: 1 }}>{invited}</span><span style={{ fontSize: 15, fontWeight: 600 }}>{invited === 1 ? 'friend joined' : 'friends joined'} this month</span></div>
+        <button className="btn" onClick={shareInvite}>Share my link</button>
+        <button className="btn ghost" onClick={async () => { tap(); try { await navigator.clipboard.writeText(inviteUrl); setNote('Invite link copied.'); } catch { setNote(inviteUrl); } }}>Copy link</button>
+        <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>An invite counts once the person creates their profile. Entries count toward the {MAX_ENTRIES} a month limit.</p>
+      </Sheet>}
+
+      {sheet === 'city' && <Sheet title="Where to?" sub="FOMO is live in Tampa first. More cities unlock soon." onClose={close}>
         <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>
-          {CITIES.map((c, i) => <button key={c.id} className="setting" onClick={() => { goCity(c.id); setOpen(null); close(); }}><span>{c.name}</span><span className="muted" style={{ fontSize: 14 }}>{c.id === cityId ? 'Selected' : !L && i === 0 ? 'Near you' : ''}</span></button>)}
+          {CITIES.filter(c => c.live).map(c => <button key={c.id} className="setting" onClick={() => { goCity(c.id); setOpen(null); close(); }}><span>{c.name}</span><span className="livetag">Live now</span></button>)}
         </div>
-        <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>More cities are on the way.</p>
+        <h2 className="h2" style={{ marginBottom: -8 }}>Coming soon</h2>
+        <div className="card col soonlist" style={{ overflow: 'hidden', background: 'var(--card)' }}>
+          {locked.map(c => <div key={c.id} className="setting soon" aria-disabled="true"><span className="row" style={{ gap: 10 }}><span className="lockic">{Icon.lock}</span>{c.name}</span><span style={{ fontSize: 12, fontWeight: 600, letterSpacing: '.04em', textTransform: 'uppercase' }}>Soon</span></div>)}
+        </div>
       </Sheet>}
 
       {sheet === 'date' && <Sheet title="Pick a date" sub={`See who is planning to go out in ${city.name.split(',')[0]}.`} onClose={close}>
@@ -498,7 +574,7 @@ export default function App() {
         </div>
       </Sheet>}
 
-      {sheet === 'add' && <Sheet title="Add a friend" sub="They get a request. Once they accept, you can see each other's profiles and shared plans." onClose={close}>
+      {sheet === 'add' && <Sheet title="Add a friend" sub="They get a request. Once they accept, you can see each other's profiles. Add them as a close friend to let them see where you are going." onClose={close}>
         <form className="col" style={{ gap: 12 }} onSubmit={async e => { e.preventDefault(); const t = addText.trim(); if (!t) return; tap(); if (L) { try { const p = await api.findProfile(t); if (!p) { setErr('Nobody has that username.'); return; } await api.requestFriend(p.id); setPending(x => [...x, `${p.display_name} (@${p.handle})`]); } catch (e2) { setErr(/duplicate/i.test(String(e2)) ? 'You already sent them a request.' : 'Could not send the request.'); return; } } else setPending(p => [...p, t]); setAddText(''); close(); }}>
           <label htmlFor="addf" className="h2">{L ? 'Their username' : 'Phone number or username'}</label>
           <input id="addf" className="field" value={addText} onChange={e => setAddText(e.target.value)} placeholder={L ? 'e.g. maya.r' : 'e.g. 813 555 0142'} autoComplete="off" />
@@ -508,12 +584,13 @@ export default function App() {
 
       {sheet && typeof sheet === 'object' && (() => {
         const f = friends.find(x => x.id === sheet.friend.id) ?? sheet.friend;
-        return (<Sheet title={f.name} sub={`@${f.handle} · ${f.close ? 'Close friend' : 'Friend'}`} onClose={close}>
+        const mine = iShare(f);
+        return (<Sheet title={f.name} sub={`@${f.handle} · ${mine ? 'Close friend' : 'Friend'}`} onClose={close}>
           {f.spots && f.spots.length > 0 && <div className="col" style={{ gap: 8 }}><span className="h2">Favorite spots</span><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{f.spots.map(s => <span key={s} className="chip" style={{ display: 'flex', alignItems: 'center', height: 40, background: 'var(--card)', color: 'var(--text)' }}>{s}</span>)}</div></div>}
           {f.plan && <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Shared plan</span><span style={{ fontSize: 16, fontWeight: 600 }}>{f.plan}</span></div>}
-          <div className="stat"><span className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>{sees(f) ? (f.venueId && !f.plan ? `Tonight: ${name(f.venueId)}` : 'Not out right now.') : 'Where they are tonight is shared with their close friends only.'}</span></div>
-          <button className={'btn' + ((L ? f.myClose : f.close) ? ' ghost' : '')} onClick={() => { tap(); if (L) run(() => api.setClose(f.id, !f.myClose)); else setFriends(x => x.map(q => q.id === f.id ? { ...q, close: !q.close } : q)); }}>{(L ? f.myClose : f.close) ? 'Remove from close friends' : 'Make close friend'}</button>
-          {L && f.myClose && !f.close && <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>Waiting for {f.name} to make you a close friend too.</p>}
+          <div className="stat"><span className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>{sees(f) ? (f.venueId && !f.plan ? `Tonight: ${name(f.venueId) || 'out'}` : 'Not out right now.') : `You will see where ${f.name} is going once they add you as a close friend.`}</span></div>
+          <button className={'btn' + (mine ? ' ghost' : '')} onClick={() => { tap(); if (L) run(() => api.setClose(f.id, !mine)); else setFriends(x => x.map(q => q.id === f.id ? { ...q, myClose: !mine } : q)); }}>{mine ? 'Remove from close friends' : 'Add to close friends'}</button>
+          <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{mine ? (f.close ? `${f.name} sees where you are going, and you see them.` : `${f.name} can see where you are going. You will see them once they add you back.`) : (f.close ? `${f.name} shares with you. Add them back so they can see where you are going.` : `Close friends see where you are and where you are going. Adding ${f.name} does not show you where they are until they add you back.`)}</p>
           <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>
             <button className="setting" onClick={() => removeFriend(f, false)}><span>Remove friend</span></button>
             <button className="setting" onClick={() => removeFriend(f, true)}><span>Block</span></button>
@@ -529,13 +606,20 @@ export default function App() {
         const hereName = hereAt ? name(hereAt) : '';
         return (<Sheet title={me.name || 'Your name'} sub={`${me.handle ? '@' + me.handle : 'No username yet'} · This is what ${profileVis === 'friends' ? 'your friends' : 'anyone on FOMO'} can see.`} onClose={close}>
           <div className="col" style={{ gap: 8 }}><span className="h2">Favorite spots</span>{spots.length ? <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{spots.map(s => <span key={s} className="chip" style={{ display: 'flex', alignItems: 'center', height: 40, background: 'var(--card)', color: 'var(--text)' }}>{s}</span>)}</div> : <p className="muted" style={{ fontSize: 14 }}>Places you check in to most will show here.</p>}</div>
-          <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Shared plans · all friends see these</span>{myPlans.length ? myPlans.map(p => <span key={p} style={{ fontSize: 16, fontWeight: 600 }}>{p}</span>) : <span className="muted" style={{ fontSize: 14 }}>No plans yet. Tap "I'm going" on a venue.</span>}</div>
+          <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Plans · {ghost ? 'hidden by ghost mode' : shareLive === 'close' ? 'close friends only' : 'all friends'}</span>{myPlans.length ? myPlans.map(p => <span key={p} style={{ fontSize: 16, fontWeight: 600 }}>{p}</span>) : <span className="muted" style={{ fontSize: 14 }}>No plans yet. Tap "I'm going" on a venue.</span>}</div>
           <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Where you are tonight · {ghost ? 'hidden by ghost mode' : shareLive === 'close' ? 'close friends only' : 'all friends'}</span><span style={{ fontSize: 16, fontWeight: 600 }}>{ghost ? 'Nobody can see this' : hereName ? hereName : 'Not checked in'}</span></div>
         </Sheet>);
       })()}
 
       {sheet === 'edit-profile' && <Sheet title="Your profile" sub={profileVis === 'friends' ? 'Only your friends can see this.' : 'Anyone on FOMO can see this.'} onClose={close}>
         <form className="col" style={{ gap: 12 }} onSubmit={e => { e.preventDefault(); const n = { name: draft.name.trim().slice(0, 40), handle: draft.handle.trim().toLowerCase().replace(/[^a-z0-9._]/g, '').slice(0, 20) }; setMe(n); save('me', n); patchMe({ display_name: n.name || 'You', handle: n.handle || null }); close(); }}>
+          <div className="row" style={{ gap: 16 }}>
+            <Avatar initials={(draft.name || 'You').slice(0, 2).toUpperCase()} src={avatar || undefined} size={76} />
+            <span className="col" style={{ gap: 6, alignItems: 'flex-start' }}>
+              <label className="chip photo-pick">{avatar ? 'Change photo' : 'Add a photo'}<input type="file" accept="image/*" onChange={e => { pickPhoto(e.target.files?.[0]); e.target.value = ''; }} /></label>
+              {avatar && <button type="button" className="citybtn" style={{ padding: '0 4px', height: 32 }} onClick={() => { setAvatar(''); save('avatar', ''); patchMe({ avatar: null }); }}>Remove photo</button>}
+            </span>
+          </div>
           <label htmlFor="pname" className="h2">Name</label>
           <input id="pname" className="field" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} autoComplete="off" />
           <label htmlFor="phandle" className="h2">Username</label>
@@ -580,7 +664,7 @@ export default function App() {
         <div className="col" style={{ gap: 14, fontSize: 15, lineHeight: 1.5 }}>
           <p><b>Only at venues.</b> Your location is used to confirm you are at the venue you check in to. Nothing is shared at home or anywhere else.</p>
           <p><b>Only while the app is open.</b> FOMO does not track you in the background. Check-ins end by themselves {hours === 0 ? 'when the venue closes' : `after ${hours} hours`}, when you check in somewhere else, or when you tap to leave.</p>
-          <p><b>Never your exact spot.</b> Close friends see the venue name. Everyone else sees a crowd level.</p>
+          <p><b>Never your exact spot.</b> The people you add as close friends see the venue name. Everyone else sees a crowd level.</p>
           <p><b>Never sold.</b> Your location is not kept after a check-in ends and is never sold.</p>
         </div>
       </Sheet>}

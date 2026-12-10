@@ -3,7 +3,7 @@
 // the sample data in data.ts. Each function maps to a rule tested in backend/test.mjs.
 // Status: compiles, but has not been run against a live project yet.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { EventItem, Friend, Level, Party, Venue, VenueType } from './data';
+import type { EventItem, FeedItem, Friend, Level, Party, Venue, VenueType } from './data';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = (import.meta.env.VITE_SUPABASE_KEY ?? import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined; // the publishable key
@@ -27,7 +27,7 @@ export const signOut = async () => { await need().auth.signOut(); };
 export const accountExists = async () => { const r = await need().auth.getUser(); return !r.error && !!r.data.user; };
 export const myId = async () => (await need().auth.getSession()).data.session?.user.id ?? null;
 
-export interface Me { display_name: string; handle: string | null; ghost: boolean; is_public: boolean; share_live: 'close' | 'friends'; checkout_mode: 'close' | 'hours'; checkin_hours: number; }
+export interface Me { display_name: string; handle: string | null; avatar: string | null; ghost: boolean; is_public: boolean; share_live: 'close' | 'friends'; checkout_mode: 'close' | 'hours'; checkin_hours: number; }
 export const loadMe = async () => { const id = await myId(); return id ? check(await need().from('profiles').select('*').eq('id', id).maybeSingle()) as Me | null : null; };
 // Creating the profile needs every required field, so it is its own call; later edits change only what is passed.
 export const createMe = async (p: { display_name: string; handle: string; confirmed_adult: boolean }) => { const id = await myId(); if (id) check(await need().from('profiles').insert({ id, ...p })); };
@@ -71,12 +71,14 @@ export async function loadCity(city: string, day = today()): Promise<(Venue & { 
   }
   return (venues as { id: string; name: string; type: VenueType; lat: number; lng: number; takes_tables: boolean; closing_time: string | null }[]).map(v => {
     const l = levels.get(v.id);
-    return { id: v.id, name: v.name, type: v.type, kind: v.type === 'club' ? 'Club' : v.type === 'afters' ? 'Afters' : v.type === 'event' ? 'Event' : 'Bar', miles: 0, lat: v.lat, lng: v.lng,
+    // Places that run past 4 AM are clubs marked "Open late"; there is no separate after-hours kind any more.
+    const late = v.type === 'afters' || (!!v.closing_time && v.closing_time >= '04:00' && v.closing_time <= '12:00');
+    return { id: v.id, name: v.name, type: v.type === 'afters' ? 'club' as VenueType : v.type, late, kind: v.type === 'club' || v.type === 'afters' ? 'Club' : v.type === 'event' ? 'Event' : 'Bar', miles: 0, lat: v.lat, lng: v.lng,
       hereNow: 0, goingTonight: l?.going ?? 0, closes: v.closing_time ? v.closing_time.slice(0, 5) : 'late', tables: v.takes_tables, tonight: parties.get(v.id), level: l?.level ?? 'Quiet', going: l?.going ?? null };
   });
 }
 
-// Friends' whereabouts, by venue only. The database applies close-friend, ghost and block rules.
+// Whereabouts of the people who share with me, by venue only. The database applies close-friend, ghost and block rules.
 export const friendsOut = async (day = today()) => check(await need().rpc('friends_out', { p_day: day })) as { friend_id: string; display_name: string; venue_id: string; status: 'here' | 'going' }[];
 
 // Checks me in. A position is optional: with one at the venue the check-in is verified right away. Returns whether it is verified.
@@ -94,7 +96,7 @@ export const setPlan = async (venueId: string, day: string, going: boolean) => {
 
 export const requestFriend = async (otherId: string) => { const id = await myId(); if (id) check(await need().from('friendships').insert({ requester: id, addressee: otherId })); };
 export const acceptFriend = async (requesterId: string) => { const id = await myId(); if (id) check(await need().from('friendships').update({ status: 'accepted' }).match({ requester: requesterId, addressee: id })); };
-// Sets only my own half of "close". Both halves must be on before either person sees the other's location.
+// Sets only my own half of "close": whether this person can see where I am and where I am going. Their half is theirs to set.
 export const setClose = async (otherId: string, close: boolean) => {
   const id = await myId(); if (!id) return;
   check(await need().from('friendships').update({ requester_close: close }).match({ requester: id, addressee: otherId }));
@@ -111,24 +113,31 @@ export const logTicketClick = async (eventId: number) => { const id = await myId
 export const localDay = (offset = 0) => { const d = new Date(Date.now() + offset * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 // My entries in this month's drawing: one per place per night, recorded by the database at check-in.
 export const entriesThisMonth = async () => { const id = await myId(); if (!id) return 0; const r = await need().from('checkin_nights').select('day', { count: 'exact', head: true }).eq('user_id', id).gte('day', localDay().slice(0, 8) + '01'); if (r.error) throw new Error(r.error.message); return r.count ?? 0; };
+// People who joined through my invite link this month. Each one is an entry too.
+export const invitesThisMonth = async () => { const id = await myId(); if (!id) return 0; const r = await need().from('invite_credits').select('day', { count: 'exact', head: true }).eq('inviter', id).gte('day', localDay().slice(0, 8) + '01'); if (r.error) return 0; return r.count ?? 0; };
+// A brand-new profile that arrived through someone's link credits that person once. Returns whether it counted.
+export const claimInvite = async (handle: string) => check(await need().rpc('claim_invite', { p_handle: handle })) as boolean;
+// Activity from the people who share with me: who is out now and what they have planned.
+export const friendsFeed = async (): Promise<FeedItem[]> => (check(await need().rpc('friends_feed')) as { friend_id: string; display_name: string; venue_id: string; venue_name: string; city: string; day: string; status: 'here' | 'going' }[]).map(r => ({ friendId: r.friend_id, name: r.display_name, venueId: r.venue_id, venue: r.venue_name, city: r.city, day: r.day, status: r.status }));
 export const myCheckin = async () => { const id = await myId(); if (!id) return null; const r = check(await need().from('checkins').select('venue_id, expires_at, verified').eq('user_id', id).maybeSingle()) as { venue_id: string; expires_at: string; verified: boolean } | null; return r && new Date(r.expires_at) > new Date() ? { venueId: r.venue_id, verified: r.verified } : null; };
 export const myPlans = async () => { const id = await myId(); if (!id) return []; return (check(await need().from('plans').select('venue_id, day, venues(name, city)').eq('user_id', id).gte('day', localDay()).order('day')) as unknown as { venue_id: string; day: string; venues: { name: string; city: string } | null }[]).map(p => ({ venue_id: p.venue_id, day: p.day, name: p.venues?.name ?? '', city: p.venues?.city ?? '' })); };
 export const findProfile = async (handle: string) => (check(await need().rpc('find_profile', { p_handle: handle.trim().replace(/^@/, '') })) as { id: string; display_name: string; handle: string }[])[0] ?? null;
 const initials = (n: string) => n.trim().slice(0, 2).toUpperCase() || '??';
 export const incomingRequests = async (): Promise<Friend[]> => (check(await need().rpc('incoming_requests')) as { id: string; display_name: string; handle: string | null }[]).map(p => ({ id: p.id, name: p.display_name, initials: initials(p.display_name), handle: p.handle ?? '', close: false }));
 export const declineFriend = async (requesterId: string) => { const id = await myId(); if (id) check(await need().from('friendships').delete().match({ requester: requesterId, addressee: id })); };
-// Accepted friends, with which level each is and where they are (as far as the database lets me see).
-export async function listFriends(day = localDay()): Promise<Friend[]> {
-  const id = await myId(); if (!id) return [];
+// Accepted friends, with what each side shares and where they are (as far as the database lets me see).
+export async function listFriends(day = localDay()): Promise<{ friends: Friend[]; feed: FeedItem[] }> {
+  const id = await myId(); if (!id) return { friends: [], feed: [] };
   const fs = check(await need().from('friendships').select('*').eq('status', 'accepted')) as { requester: string; addressee: string; requester_close: boolean; addressee_close: boolean }[];
-  if (!fs.length) return [];
+  if (!fs.length) return { friends: [], feed: [] };
   const others = fs.map(f => f.requester === id ? f.addressee : f.requester);
-  const [profiles, out] = await Promise.all([need().from('profiles').select('id, display_name, handle, share_live').in('id', others), friendsOut(day)]);
-  const ps = new Map((check(profiles) as { id: string; display_name: string; handle: string | null; share_live: string }[]).map(p => [p.id, p]));
-  return fs.flatMap(f => {
+  const [profiles, feed] = await Promise.all([need().from('profiles').select('id, display_name, handle, share_live, avatar').in('id', others), friendsFeed()]);
+  const ps = new Map((check(profiles) as { id: string; display_name: string; handle: string | null; share_live: string; avatar: string | null }[]).map(p => [p.id, p]));
+  const friends = fs.flatMap(f => {
     const other = f.requester === id ? f.addressee : f.requester; const p = ps.get(other); if (!p) return [];
-    const mine = f.requester === id ? f.requester_close : f.addressee_close;
-    const where = out.filter(o => o.friend_id === other); const here = where.find(o => o.status === 'here') ?? where[0];
-    return [{ id: other, name: p.display_name, initials: initials(p.display_name), handle: p.handle ?? '', close: f.requester_close && f.addressee_close, myClose: mine, shareLive: p.share_live === 'friends', venueId: here?.venue_id, status: here?.status }];
+    const mine = f.requester === id ? f.requester_close : f.addressee_close, theirs = f.requester === id ? f.addressee_close : f.requester_close;
+    const where = feed.filter(o => o.friendId === other && (o.status === 'here' || o.day === day)); const here = where.find(o => o.status === 'here') ?? where[0];
+    return [{ id: other, name: p.display_name, initials: initials(p.display_name), handle: p.handle ?? '', avatar: p.avatar ?? undefined, close: theirs, myClose: mine, shareLive: p.share_live === 'friends', venueId: here?.venueId, status: here?.status }];
   });
+  return { friends, feed };
 }

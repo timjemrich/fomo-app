@@ -6,10 +6,10 @@ export type VenueType = 'bar' | 'club' | 'afters' | 'event';
 export interface EventItem { id: string; venueId: string; venue: string; city: string; title: string; lineup: string[]; day: string; time: string; category: string; featured?: boolean; }
 // featured = a paid placement. It is always labeled and never changes a venue's crowd level or sort position.
 export interface Party { title: string; lineup: string[]; time: string; featured?: boolean; tickets?: boolean; }
-export interface Venue { id: string; name: string; type: VenueType; tonight?: Party; tables?: boolean; kind: string; miles: number; lat: number; lng: number; hereNow: number; goingTonight: number; closes: string; }
-// Two levels: every friend can see your profile and shared plans; only close friends see where you are tonight
-// (unless a friend has chosen to share that with all friends: shareLive).
-export interface Friend { id: string; name: string; initials: string; handle: string; close: boolean; myClose?: boolean; shareLive?: boolean; spots?: string[]; venueId?: string; status?: 'here' | 'going'; goingAt?: string; plan?: string; }
+export interface Venue { id: string; name: string; type: VenueType; tonight?: Party; tables?: boolean; kind: string; miles: number; lat: number; lng: number; hereNow: number; goingTonight: number; closes: string; late?: boolean; }
+// Two levels: every friend can see your profile. Close is one-way: marking someone close lets THEM see where you are and where
+// you are going. close = they share with me (I can see them); myClose = I share with them.
+export interface Friend { id: string; name: string; initials: string; handle: string; avatar?: string; close: boolean; myClose?: boolean; shareLive?: boolean; spots?: string[]; venueId?: string; status?: 'here' | 'going'; goingAt?: string; plan?: string; }
 
 // Safety rule: a venue with only a few people never shows a number or a low level
 // that could single someone out. Below MIN_CROWD it is simply "Quiet".
@@ -24,22 +24,25 @@ export const LEVELS: Level[] = ['Quiet', 'Lively', 'Busy', 'Packed'];
 export const levelStep = (l: Level) => LEVELS.indexOf(l) + 1;
 export function goingLabel(n: number) { return n < MIN_CROWD ? 'A few going' : `${n} going`; }
 
-export interface City { id: string; name: string; lat: number; lng: number; zoom: number; venues: Venue[]; }
+// live = open for use. The other cities are listed as coming soon and locked on the map.
+export interface City { id: string; name: string; lat: number; lng: number; zoom: number; live?: boolean; venues: Venue[]; }
+// One activity line from someone who shares with me: out right now, or planning to go on a day.
+export interface FeedItem { friendId: string; name: string; venueId: string; venue: string; city: string; day: string; status: 'here' | 'going'; }
 // Sample cities. In the real app any city can be searched; venues come from a places provider.
 export const CITIES: City[] = [
-  { id: 'tampa', name: 'Tampa, FL', lat: 27.9495, lng: -82.4595, zoom: 12.6, venues: [
+  { id: 'tampa', name: 'Tampa, FL', lat: 27.9495, lng: -82.4595, zoom: 12.6, live: true, venues: [
     { id: 'seventh', type: 'club', tables: true, tonight: { title: 'Low End Theory', lineup: ['Mara Voss', 'DJ Okuma', 'Halden'], time: '10 PM to 3 AM', tickets: true }, name: 'Seventh & Vine', kind: 'Club · Ybor City', miles: 1.8, lat: 27.9602, lng: -82.4372, hereNow: 71, goingTonight: 88, closes: '3 AM' },
     { id: 'copper', type: 'bar', name: 'The Copper Rail', kind: 'Cocktail bar · Downtown', miles: 0.4, lat: 27.9478, lng: -82.4584, hereNow: 44, goingTonight: 39, closes: '2 AM' },
     { id: 'palma', type: 'club', tables: true, tonight: { title: 'Palma Fridays', lineup: ['Sol Reyes', 'Kito'], time: '10 PM to 3 AM', featured: true, tickets: true }, name: 'Palma', kind: 'Lounge · SoHo', miles: 1.6, lat: 27.9372, lng: -82.4829, hereNow: 33, goingTonight: 52, closes: '3 AM' },
     { id: 'bayline', type: 'bar', tonight: { title: 'Sunset Sessions', lineup: ['Noa Lind'], time: '6 PM to 11 PM' }, name: 'Bayline', kind: 'Rooftop · Water Street', miles: 0.7, lat: 27.9365, lng: -82.4440, hereNow: 19, goingTonight: 27, closes: '1 AM' },
-    { id: 'thevault', type: 'afters', tonight: { title: 'Sunrise Service', lineup: ['Halden', 'Ines Okafor', 'Special guest'], time: '3 AM to 9 AM', tickets: true }, name: 'The Vault', kind: 'Afters · Ybor City', miles: 1.9, lat: 27.9725, lng: -82.4265, hereNow: 3, goingTonight: 74, closes: '9 AM' },
+    { id: 'thevault', type: 'afters', tonight: { title: 'Sunrise Service', lineup: ['Halden', 'Ines Okafor', 'Special guest'], time: '3 AM to 9 AM', tickets: true }, name: 'The Vault', kind: 'Club · Ybor City', late: true, miles: 1.9, lat: 27.9725, lng: -82.4265, hereNow: 3, goingTonight: 74, closes: '9 AM' },
     { id: 'nightshift', type: 'bar', name: 'Night Shift', kind: 'Dive bar · Seminole Heights', miles: 3.1, lat: 27.9712, lng: -82.4596, hereNow: 4, goingTonight: 5, closes: '2 AM' },
   ] },
   { id: 'miami', name: 'Miami, FL', lat: 25.7830, lng: -80.1700, zoom: 11.9, venues: [
     { id: 'saltroom', type: 'club', tables: true, tonight: { title: 'Salt Room Saturdays', lineup: ['Ilan Mor', 'Vesper', 'Teo Arce'], time: '11 PM to 5 AM', featured: true, tickets: true }, name: 'Salt Room', kind: 'Club · South Beach', miles: 4.2, lat: 25.7825, lng: -80.1325, hereNow: 96, goingTonight: 140, closes: '5 AM' },
     { id: 'casaverde', type: 'bar', name: 'Casa Verde', kind: 'Bar · Wynwood', miles: 1.9, lat: 25.8012, lng: -80.1992, hereNow: 58, goingTonight: 61, closes: '3 AM' },
     { id: 'marea', type: 'bar', tonight: { title: 'Rooftop Disco', lineup: ['Camila Roux'], time: '8 PM to 2 AM' }, name: 'Marea', kind: 'Rooftop · Brickell', miles: 0.6, lat: 25.7632, lng: -80.1930, hereNow: 37, goingTonight: 45, closes: '2 AM' },
-    { id: 'terrace', type: 'afters', tonight: { title: 'Morning Terrace', lineup: ['Vesper', 'Ayo Lanre'], time: '4 AM to noon' }, name: 'Terrace 11', kind: 'Afters · Downtown', miles: 1.1, lat: 25.7790, lng: -80.2010, hereNow: 2, goingTonight: 120, closes: 'noon' },
+    { id: 'terrace', type: 'afters', tonight: { title: 'Morning Terrace', lineup: ['Vesper', 'Ayo Lanre'], time: '4 AM to noon' }, name: 'Terrace 11', kind: 'Club · Downtown', late: true, miles: 1.1, lat: 25.7790, lng: -80.2010, hereNow: 2, goingTonight: 120, closes: 'noon' },
     { id: 'littlepalm', type: 'bar', name: 'Little Palm', kind: 'Lounge · Midtown', miles: 2.4, lat: 25.8098, lng: -80.1910, hereNow: 6, goingTonight: 14, closes: '2 AM' },
   ] },
   // Real cities: their venues come from the database, so there is no sample list here.
