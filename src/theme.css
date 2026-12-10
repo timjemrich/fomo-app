@@ -141,3 +141,19 @@ div.search { padding-right: 8px; }
 .maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib.maplibregl-compact { margin: 0 0 6px 12px; }
 .maplibregl-ctrl-bottom-left .maplibregl-ctrl-attrib.maplibregl-compact-show { padding: 3px 8px 3px 26px; }
 .toast.ok { border-color: var(--friend); color: var(--text); }
+/* Calendar tab: a month grid. Filled honey = a day I am going out; small dot = events happening in the city. */
+.calgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.caldow { text-align: center; font-size: 11px; font-weight: 600; color: var(--muted); padding: 2px 0; }
+.calday { position: relative; aspect-ratio: 1; min-height: 40px; border: 1.5px solid transparent; border-radius: 50%; background: transparent; font-size: 15px; font-weight: 500; color: var(--text); display: flex; align-items: center; justify-content: center; padding: 0; }
+.calday:disabled { color: var(--border); }
+.calday.today { border-color: var(--border); font-weight: 700; }
+.calday.mine { background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); font-weight: 700; color: #26241D; }
+.calday.sel { border-color: var(--text); }
+.calday i { position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--friend); }
+.calday.mine i { background: #26241D; }
+.calnav { width: 44px; height: 44px; border: 0; background: none; font-size: 26px; line-height: 1; color: var(--text); }
+.calnav:disabled { color: var(--border); }
+.calkey { width: 8px; height: 8px; border-radius: 50%; background: var(--friend); display: inline-block; }
+.calkey.mine { background: #EDB95A; }
+.tag.on { background: #F1C873; border-color: #E3B764; color: #26241D; }
+.vrow.going { border-color: #E3B764; }

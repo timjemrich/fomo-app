@@ -71,7 +71,7 @@ export async function loadCity(city: string, day = today()): Promise<(Venue & { 
   }
   return (venues as { id: string; name: string; type: VenueType; lat: number; lng: number; takes_tables: boolean; closing_time: string | null }[]).map(v => {
     const l = levels.get(v.id);
-    return { id: v.id, name: v.name, type: v.type, kind: v.type === 'club' ? 'Club' : v.type === 'afters' ? 'After hours' : v.type === 'event' ? 'Event' : 'Bar', miles: 0, lat: v.lat, lng: v.lng,
+    return { id: v.id, name: v.name, type: v.type, kind: v.type === 'club' ? 'Club' : v.type === 'afters' ? 'Afters' : v.type === 'event' ? 'Event' : 'Bar', miles: 0, lat: v.lat, lng: v.lng,
       hereNow: 0, goingTonight: l?.going ?? 0, closes: v.closing_time ? v.closing_time.slice(0, 5) : 'late', tables: v.takes_tables, tonight: parties.get(v.id), level: l?.level ?? 'Quiet', going: l?.going ?? null };
   });
 }

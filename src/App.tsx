@@ -18,6 +18,7 @@ const dayOf = (offset: number) => new Date(Date.now() + offset * 864e5);
 const dayShort = (offset: number) => offset === 0 ? 'Tonight' : offset === 1 ? 'Tomorrow' : dayOf(offset).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
 const dayLong = (offset: number) => offset === 0 ? 'tonight' : offset === 1 ? 'tomorrow' : 'on ' + dayOf(offset).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
 const CATS: Record<string, string> = { party: 'Party', dj: 'Live DJ', festival: 'Festival', wellness: 'Wellness', live: 'Live music', run: 'Run', community: 'Community', other: 'Event' };
+const evMatch = (cat: string, pick: string) => pick === 'all' || (pick === 'music' ? cat === 'live' || cat === 'dj' : cat === pick);
 function dayFactor(offset: number, id: string) {
   if (offset === 0) return 1;
   const wd = dayOf(offset).getDay(); const base = wd === 5 || wd === 6 ? 1.1 : wd === 4 ? 0.7 : wd === 0 ? 0.5 : 0.35;
@@ -61,6 +62,9 @@ export default function App() {
   const [hasProfile, setHasProfile] = useState<boolean | null>(L ? null : true);
   const [liveVenues, setLiveVenues] = useState<Record<string, Venue[]>>({});
   const [err, setErr] = useState('');
+  const [evCat, setEvCat] = useState('all');                             // which kind of event the Events list shows
+  const [calMonth, setCalMonth] = useState(0);                          // months ahead of the current one shown on the calendar
+  const [calDay, setCalDay] = useState(() => api.localDay());           // the day picked on the calendar
   const [liveNights, setLiveNights] = useState(0);
   const [verified, setVerified] = useState(false);   // has my current check-in been confirmed at the venue?
   const [note, setNote] = useState('');
@@ -117,7 +121,7 @@ export default function App() {
   const friendsOnMap = useMemo(() => { const m: Record<string, string[]> = {}; out.forEach(f => { (m[f.venueId!] ??= []).push(f.initials); }); return m; }, [friends, city, day, venues]);
   const venue = cityAll.find(v => v.id === open) ?? null;
   const name = (id?: string) => allVenues.find(v => v.id === id)?.name ?? '';
-  const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['afters', 'After hours'], ['event', 'Events']] as const;
+  const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['afters', 'Afters'], ['event', 'Events']] as const;
   const SORTS = { busiest: 'Busiest', nearest: 'Nearest', friends: 'Friends there' } as const;
   const close = () => setSheet(null);
   // ---- Live backend sync ----
@@ -219,7 +223,10 @@ export default function App() {
           ) : kind === 'event' ? (
             <div className="list">
               {events.length === 0 && <p className="muted" style={{ fontSize: 14, padding: 16, lineHeight: 1.5 }}>No events listed in {city.name} yet. Festivals, live DJ sets, wellness events and parties will show up here.</p>}
-              {events.map(e => (
+              {events.length > 0 && <div className="row" style={{ gap: 8, overflowX: 'auto', flexShrink: 0, paddingBottom: 2 }}>
+                {[['all', 'All'], ['music', 'Live & DJ'], ['festival', 'Festivals'], ['party', 'Parties'], ['run', 'Runs'], ['wellness', 'Wellness'], ['community', 'Community']].filter(([id]) => id === 'all' || events.some(e => evMatch(e.category, id))).map(([id, label]) => <button key={id} className="chip filter" aria-pressed={evCat === id} onClick={() => setEvCat(id)}>{label}</button>)}
+              </div>}
+              {events.filter(e => evMatch(e.category, evCat)).map(e => (
                 <button key={e.id} className={'card vrow' + (e.featured ? ' featured' : '')} onClick={() => goTo(e.city, e.venueId, e.day)}>
                   <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span>{e.featured && <span className="tag">Featured</span>}<span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(e.day)))} · {e.time}</span></span>
                   <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{e.title}</span>
@@ -267,7 +274,49 @@ export default function App() {
       {tab === 'plans' && (
         <div className="screen">
           <h1 className="h1">Calendar</h1>
-          {myPlans.length === 0 && <div className="card col" style={{ padding: 20, gap: 12 }}><p style={{ fontSize: 15, lineHeight: 1.5 }}>Nothing planned yet.</p><p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>Tap "I'm going" on any spot or event and it lands here, so you can see your nights coming up.</p><button className="btn" onClick={() => { setKind('event'); setTab('explore'); }}>Browse events</button></div>}
+          {(() => {
+            const now = new Date(); const first = new Date(now.getFullYear(), now.getMonth() + calMonth, 1);
+            const iso = (n: number) => `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
+            const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(); const today = api.localDay();
+            const mine = new Set(myPlans.map(p => p.day)); const happening = new Set(events.map(e => e.day));
+            const dayPlans = myPlans.filter(p => p.day === calDay); const dayEvents = events.filter(e => e.day === calDay && !dayPlans.some(p => p.venue_id === e.venueId));
+            return (<>
+              <div className="card col" style={{ padding: '14px 12px 12px', gap: 10 }}>
+                <div className="row" style={{ justifyContent: 'space-between', padding: '0 6px' }}>
+                  <button className="calnav" aria-label="Previous month" disabled={calMonth <= 0} onClick={() => setCalMonth(m => m - 1)}>‹</button>
+                  <span className="serif" style={{ fontSize: 20, fontWeight: 600 }}>{first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</span>
+                  <button className="calnav" aria-label="Next month" disabled={calMonth >= 6} onClick={() => setCalMonth(m => m + 1)}>›</button>
+                </div>
+                <div className="calgrid" aria-hidden="true">{['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, k) => <span key={k} className="caldow">{d}</span>)}</div>
+                <div className="calgrid">
+                  {Array.from({ length: first.getDay() }, (_, k) => <span key={'b' + k} />)}
+                  {Array.from({ length: days }, (_, k) => { const d = iso(k + 1); const past = d < today; return (
+                    <button key={d} className={'calday' + (mine.has(d) ? ' mine' : '') + (d === calDay ? ' sel' : '') + (d === today ? ' today' : '')} disabled={past} aria-pressed={d === calDay}
+                      aria-label={`${new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}${mine.has(d) ? ', you have plans' : ''}${happening.has(d) ? ', events happening' : ''}`} onClick={() => setCalDay(d)}>
+                      <span>{k + 1}</span>{happening.has(d) && !past && <i />}
+                    </button>); })}
+                </div>
+                <div className="row muted" style={{ gap: 14, fontSize: 12, padding: '2px 6px 0' }}><span className="row" style={{ gap: 6 }}><span className="calkey mine" />You're going</span><span className="row" style={{ gap: 6 }}><span className="calkey" />Events in {city.name.split(',')[0]}</span></div>
+              </div>
+              <section className="col" style={{ gap: 8 }}>
+                <h2 className="h2">{offsetOf(calDay) === 0 ? 'Today' : offsetOf(calDay) === 1 ? 'Tomorrow' : new Date(calDay + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+                {dayPlans.length === 0 && dayEvents.length === 0 && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>Nothing on this day yet. Pick a spot on the map and tap "I'm going".</p>}
+                {dayPlans.map(p => { const e = events.find(x => x.venueId === p.venue_id && x.day === calDay); return (
+                  <button key={'p' + p.venue_id} className="card vrow going" onClick={() => goTo(p.city, p.venue_id, calDay)}>
+                    <span className="row" style={{ gap: 8 }}><span className="tag on">Going</span>{e && <span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{e.time}</span>}</span>
+                    <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{e ? e.title : p.name}</span>
+                    <span className="muted" style={{ fontSize: 13 }}>{e ? [p.name, ...e.lineup].join(' · ') : 'You said you are going'}</span>
+                  </button>); })}
+                {dayEvents.map(e => (
+                  <button key={'e' + e.id} className="card vrow" onClick={() => goTo(e.city, e.venueId, e.day)}>
+                    <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span><span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{e.time}</span></span>
+                    <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{e.title}</span>
+                    <span className="muted" style={{ fontSize: 13 }}>{[e.venue, ...e.lineup].join(' · ')}</span>
+                  </button>))}
+              </section>
+              {myPlans.length > 0 && <h2 className="h2" style={{ marginBottom: -12 }}>All your plans</h2>}
+            </>);
+          })()}
           {[...new Set(myPlans.map(p => p.day))].map(d => (
             <section key={d} className="col" style={{ gap: 8 }}>
               <h2 className="h2">{offsetOf(d) <= 0 ? 'Tonight' : offsetOf(d) === 1 ? 'Tomorrow' : new Date(d + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}</h2>
