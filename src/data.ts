@@ -27,16 +27,17 @@ export function goingLabel(n: number) { return n < MIN_CROWD ? 'A few going' : `
 
 // live = open for use. The other cities are listed as coming soon and locked on the map.
 // border = the outline of the open area, drawn like a state line: the real shoreline on the water, a natural wandering line inland.
-export interface City { id: string; name: string; lat: number; lng: number; zoom: number; live?: boolean; border?: [number, number][][]; venues: Venue[]; }
-// Tampa: the shoreline is traced from the map's own water data, so the line sits on the water's edge everywhere the bay reaches:
-// around the Interbay peninsula, Davis Islands and Harbour Island (their own pieces), the port, McKay Bay and the lower rivers.
-// Only back-yard canals under about 70 m wide and bridges are passed over. Inland the line loops around the outskirts.
-const TAMPA_BORDER = tampaBorder as [number, number][][];
+export interface City { id: string; name: string; lat: number; lng: number; zoom: number; live?: boolean; border?: [number, number][][]; feather?: [number, number][][][]; venues: Venue[]; }
+// Tampa Bay: Tampa, St. Petersburg, Clearwater and the beaches. Wherever the border meets the Gulf or the bay it sits on the real
+// shoreline, traced from the map's own water data; the barrier islands, Davis Islands and Tierra Verde are their own pieces. Rivers,
+// canals, port slips and bridges are passed over so the coast reads as one clean edge. Inland the line runs just above Westchase and
+// flows around Tampa's outskirts. `steps` are the same outline pushed outward a little at a time, used to feather the shade.
+const TAMPA = tampaBorder as unknown as { edge: [number, number][][]; steps: [number, number][][][] };
 // One activity line from someone who shares with me: out right now, or planning to go on a day.
 export interface FeedItem { friendId: string; name: string; venueId: string; venue: string; city: string; day: string; status: 'here' | 'going'; }
 // Sample cities. In the real app any city can be searched; venues come from a places provider.
 export const CITIES: City[] = [
-  { id: 'tampa', name: 'Tampa, FL', lat: 27.9495, lng: -82.4595, zoom: 12.6, live: true, border: TAMPA_BORDER, venues: [
+  { id: 'tampa', name: 'Tampa Bay, FL', lat: 27.9495, lng: -82.4595, zoom: 12.6, live: true, border: TAMPA.edge, feather: TAMPA.steps, venues: [
     { id: 'seventh', type: 'club', tables: true, tonight: { title: 'Low End Theory', lineup: ['Mara Voss', 'DJ Okuma', 'Halden'], time: '10 PM to 3 AM', tickets: true }, name: 'Seventh & Vine', kind: 'Club · Ybor City', miles: 1.8, lat: 27.9602, lng: -82.4372, hereNow: 71, goingTonight: 88, closes: '3 AM' },
     { id: 'copper', type: 'bar', name: 'The Copper Rail', kind: 'Cocktail bar · Downtown', miles: 0.4, lat: 27.9478, lng: -82.4584, hereNow: 44, goingTonight: 39, closes: '2 AM' },
     { id: 'palma', type: 'club', tables: true, tonight: { title: 'Palma Fridays', lineup: ['Sol Reyes', 'Kito'], time: '10 PM to 3 AM', featured: true, tickets: true }, name: 'Palma', kind: 'Lounge · SoHo', miles: 1.6, lat: 27.9372, lng: -82.4829, hereNow: 33, goingTonight: 52, closes: '3 AM' },

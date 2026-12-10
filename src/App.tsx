@@ -557,7 +557,7 @@ export default function App() {
         <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>An invite counts once the person creates their profile. Entries count toward the {MAX_ENTRIES} a month limit.</p>
       </Sheet>}
 
-      {sheet === 'city' && <Sheet title="Where to?" sub="FOMO is live in Tampa first. More cities unlock soon." onClose={close}>
+      {sheet === 'city' && <Sheet title="Where to?" sub="FOMO is live in Tampa Bay first: Tampa, St. Pete and Clearwater. More cities unlock soon." onClose={close}>
         <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>
           {CITIES.filter(c => c.live).map(c => <button key={c.id} className="setting" onClick={() => { goCity(c.id); setOpen(null); close(); }}><span>{c.name}</span><span className="livetag">Live now</span></button>)}
         </div>

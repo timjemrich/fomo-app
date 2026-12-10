@@ -34,10 +34,13 @@ function ring(lng: number, lat: number, km: number): Ring {
   for (let i = 0; i <= 72; i++) { const a = (i / 72) * 2 * Math.PI; pts.push([lng + (km / (111.32 * Math.cos(lat * Math.PI / 180))) * Math.cos(a), lat + (km / 110.57) * Math.sin(a)]); }
   return pts;
 }
-const fogData = (holes: Ring[]) => ({ type: 'FeatureCollection' as const, features: [
-  { type: 'Feature' as const, properties: { k: 'shade' }, geometry: { type: 'Polygon' as const, coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ...holes] } },
-  { type: 'Feature' as const, properties: { k: 'edge' }, geometry: { type: 'MultiLineString' as const, coordinates: holes } },
-] });
+// steps = the outline pushed outward a little at a time. One light layer of shade per step adds up to a soft, feathered edge;
+// without steps the shade simply starts at the line.
+const world: Ring = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
+const fogData = (holes: Ring[], steps?: Ring[][]) => { const layers = steps?.length ? steps : [holes]; const o = 1 - Math.pow(0.5, 1 / layers.length); return { type: 'FeatureCollection' as const, features: [
+  ...layers.map(h => ({ type: 'Feature' as const, properties: { k: 'shade', o }, geometry: { type: 'Polygon' as const, coordinates: [world, ...h] } })),
+  { type: 'Feature' as const, properties: { k: 'edge', o: 0 }, geometry: { type: 'MultiLineString' as const, coordinates: holes } },
+] }; };
 export default function MapView({ venues, later, dark, onPick, friendsAt, city, eventInfo, locked = [], onLocked, area }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, { i: string; a?: string }[]>; eventInfo?: Record<string, string>; locked?: City[]; onLocked?: (name: string) => void; area?: Ring[] }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
@@ -104,14 +107,14 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       }) };
       // Shade over everywhere that is not open yet, drawn under the crowd glow.
       if (locked.length) {
-        const fog = fogData(city.border ? city.border : area?.length ? area : [ring(city.lng, city.lat, 30)]);
+        const fog = fogData(city.border ? city.border : area?.length ? area : [ring(city.lng, city.lat, 30)], city.border ? city.feather : undefined);
         const fs = m.getSource('fog') as maplibregl.GeoJSONSource | undefined;
         if (fs) fs.setData(fog);
         else {
           const under = m.getLayer('crowd-halo') ? 'crowd-halo' : undefined;
           m.addSource('fog', { type: 'geojson', data: fog });
-          m.addLayer({ id: 'fog', type: 'fill', source: 'fog', filter: ['==', ['get', 'k'], 'shade'], paint: { 'fill-color': '#2B2A20', 'fill-opacity': 0.5 } }, under);
-          m.addLayer({ id: 'fog-edge', type: 'line', source: 'fog', filter: ['==', ['get', 'k'], 'edge'], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#26241D', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.2, 11, 2.2, 14, 3], 'line-opacity': 0.9 } }, under);
+          m.addLayer({ id: 'fog', type: 'fill', source: 'fog', filter: ['==', ['get', 'k'], 'shade'], paint: { 'fill-color': '#2B2A20', 'fill-opacity': ['get', 'o'], 'fill-antialias': false } }, under);
+          m.addLayer({ id: 'fog-edge', type: 'line', source: 'fog', filter: ['==', ['get', 'k'], 'edge'], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#26241D', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 11, 1, 14, 1.4], 'line-opacity': 0.28 } }, under);
         }
       }
       const src = m.getSource('crowd') as maplibregl.GeoJSONSource | undefined;
