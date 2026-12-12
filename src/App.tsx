@@ -3,13 +3,14 @@ import MapView from './MapView';
 import { Avatar, Icon, Meter } from './ui';
 import * as api from './backend';
 import { outline } from './area';
+import { PhotoCrop, readPhoto, type Crop } from './crop';
 import { Onboard, SignIn } from './live';
 import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
 
 type Tab = 'explore' | 'plans' | 'friends' | 'you';
 type Kind = 'all' | 'bar' | 'club' | 'event';
 type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'invite' | 'tickets' | 'table' | 'table-sent' | 'drawing' | { friend: Friend };
-const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive', 'avatar', 'seenFeed', 'invite'];
+const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive', 'avatar', 'avatarSrc', 'avatarCrop', 'seenFeed', 'seenAdds', 'laterAdds', 'locLater', 'invite'];
 // The public address people are sent to. Inside the iPhone app the page's own address can be a local one, so it is fixed here.
 const SITE = typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[::1\])/.test(location.hostname) ? location.origin : 'https://fomo-app-black.vercel.app';
 // Arriving through someone's invite link: remember whose it was until the profile exists, and tidy the address bar.
@@ -76,7 +77,14 @@ export default function App() {
   const [feed, setFeed] = useState<FeedItem[]>([]);                     // activity from people who share with me
   const [unseen, setUnseen] = useState(0);                              // new activity since I last opened Friends
   const firstFeed = useRef(true);
-  const [verified, setVerified] = useState(false);   // has my current check-in been confirmed at the venue?
+  const [verified, setVerified] = useState(false);   // has my current check-in turned into an arrival (entry earned)?
+  const [atVenue, setAtVenue] = useState<string | null>(null);          // venue my phone is counted at right now
+  const [pos, setPos] = useState<{ lat: number; lng: number } | null>(null);   // where this phone is; stays on the device except for the arrival check
+  const [loc, setLoc] = useState<'checking' | 'ok' | 'denied' | 'none'>('checking');   // is location turned on for FOMO?
+  const [locLater, setLocLater] = useState(() => Date.now() - load('locLater', 0) < 7 * 864e5);   // put off the "turn on location" suggestion for a week
+  const [focus, setFocus] = useState<{ lat: number; lng: number; n: number } | null>(null);   // ask the map to fly somewhere
+  const [crop, setCrop] = useState<{ src: string; start?: Crop } | null>(null);   // photo being positioned
+  const [laterAdds, setLaterAdds] = useState<string[]>(() => load('laterAdds', []));   // "added you as a close friend" cards I put off
   const [note, setNote] = useState('');
   const [nightDays, setNightDays] = useState<string[]>(() => load('entries', []));   // sample mode: "day|venue" I checked in at
   const [q, setQ] = useState('');                                        // venue search text
@@ -157,12 +165,12 @@ export default function App() {
       const inv = load('invite', ''); if (inv) { save('invite', ''); try { await api.claimInvite(inv); } catch { /* the link was not valid; nothing to credit */ } }
       const dayIso = api.localDay(day);
       const [vs, fl, rq, here, pl, ev, nm, iv] = await Promise.all([api.loadCity(city.id, dayIso), api.listFriends(dayIso), api.incomingRequests(), api.myCheckin(), api.myPlans(), api.loadEvents(city.id), api.entriesThisMonth(), api.invitesThisMonth()]);
+      api.hereNow().then(setAtVenue).catch(() => {});
       const fr = fl.friends;
       setLiveNights(nm); setLiveInvites(iv); noticeFeed(fl.feed);
       setLiveEvents(m => ({ ...m, [city.id]: ev })); setPlanList(pl);
       setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: STEP[v.level], goingTonight: v.going ?? 0, tonight: v.tonight })) }));
-      setFriends(fr); setRequests(rq); setHereAt(here?.venueId ?? null); setVerified(!!here?.verified);
-      if (here && !here.verified) arrive(false);
+      setFriends(fr); setRequests(rq); setHereAt(here?.venueId ?? null); setVerified(!!here?.verified); noticeAdds(rq, fr);
       const today0 = new Date(api.localDay() + 'T00:00:00').getTime();
       setPlans(Object.fromEntries(pl.map(p => [`${p.venue_id}@${Math.round((new Date(p.day + 'T00:00:00').getTime() - today0) / 864e5)}`, true])));
     } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reach the server.'); }
@@ -188,21 +196,52 @@ export default function App() {
   // Run a change against the backend, then reload what the screen shows.
   const run = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setErr(e instanceof Error ? e.message : 'That did not go through. Try again.'); } };
 
-  // The phone's position, read once. Used only to confirm a check-in at its venue, never stored.
-  // ask = false reads it only if location is already allowed, so the app never nags with a permission prompt on its own.
-  const position = async (ask: boolean): Promise<{ lat: number; lng: number } | null> => {
-    if (!navigator.geolocation) return null;
-    if (!ask) { try { const st = await navigator.permissions?.query({ name: 'geolocation' as PermissionName }); if (st?.state !== 'granted') return null; } catch { return null; } }
-    return new Promise(done => navigator.geolocation.getCurrentPosition(p => done({ lat: p.coords.latitude, lng: p.coords.longitude }), () => done(null), { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }));
+  // Someone sent me a friend request, or added me as a close friend: say so once, and put a dot on Friends.
+  const firstAdds = useRef(true);
+  const noticeAdds = (rq: Friend[], fr: Friend[]) => {
+    const keys = [...rq.map(r => 'r' + r.id), ...fr.filter(f => f.close).map(f => 'c' + f.id)];
+    const seen = new Set(load<string[]>('seenAdds', [])); const fresh = keys.filter(k => !seen.has(k)); save('seenAdds', keys);
+    if (fresh.length) {
+      if (tabRef.current !== 'friends') setUnseen(n => n + fresh.length);
+      if (!firstAdds.current) { const k = fresh[0]; const who = (k[0] === 'r' ? rq : fr).find(x => x.id === k.slice(1))?.name ?? 'Someone'; setNote(fresh.length > 1 ? `${fresh.length} new friend updates` : k[0] === 'r' ? `${who} sent you a friend request` : `${who} added you as a close friend`); }
+    }
+    firstAdds.current = false;
   };
-  // When I have checked in ahead, confirm it once I am actually there.
-  const arriving = useRef(false);
-  const arrive = async (ask: boolean) => {
-    if (arriving.current) return; arriving.current = true;
-    try { const at = await position(ask); if (at && await api.verifyCheckin(at)) { setVerified(true); setLiveNights(await api.entriesThisMonth()); setNote("You made it. Entry counted."); } else if (ask) setNote(at ? 'Not there yet. Your entry counts once you arrive.' : 'Turn on location so FOMO can confirm you made it.'); }
-    catch { /* try again on the next refresh */ }
-    arriving.current = false;
+
+  // Location. FOMO needs it on: it is how the app knows you actually showed up. The position stays on this phone;
+  // it is sent only to be compared with venue addresses, and is never stored.
+  const watching = useRef<number | null>(null);
+  const startLocation = () => {
+    if (!navigator.geolocation) { setLoc('none'); return; }
+    if (watching.current !== null) navigator.geolocation.clearWatch(watching.current);
+    watching.current = navigator.geolocation.watchPosition(
+      p => { setPos({ lat: p.coords.latitude, lng: p.coords.longitude }); setLoc('ok'); },
+      e => { if (e.code === e.PERMISSION_DENIED) { setLoc('denied'); setPos(null); } else setLoc(l => l === 'checking' ? 'ok' : l); },   // no fix yet is not the same as switched off
+      { enableHighAccuracy: true, maximumAge: 20000, timeout: 20000 });
   };
+  // Live: ask as soon as someone is signed in. Sample mode never asks by itself; it only uses location that is already allowed.
+  useEffect(() => {
+    if (L ? !(signedIn && hasProfile) : false) return;
+    if (L) startLocation();
+    else navigator.permissions?.query({ name: 'geolocation' as PermissionName }).then(st => { if (st.state === 'granted') startLocation(); else setLoc('ok'); }).catch(() => setLoc('ok'));
+    return () => { if (watching.current !== null) { navigator.geolocation.clearWatch(watching.current); watching.current = null; } };
+  }, [signedIn, hasProfile]);
+  // Report in every 40 seconds while the app is open. Three minutes at a venue counts me as there; walking away ends it.
+  const posRef = useRef(pos); posRef.current = pos; const atRef = useRef(atVenue); atRef.current = atVenue;
+  const report = async () => {
+    const at = posRef.current; if (!L || !at || document.hidden) return;
+    try {
+      const r = await api.herePing(at); const now = r.state === 'here' ? r.venue_id ?? null : null;
+      if (now !== atRef.current) {
+        setAtVenue(now);
+        if (now) setNote(r.entry ? `You made it to ${r.venue}. Entry counted.` : `You're at ${r.venue}.`);
+        refresh();
+      }
+    } catch { /* try again on the next round */ }
+  };
+  useEffect(() => { if (!L || !signedIn || !hasProfile) return; const t = setInterval(report, 40000); const vis = () => { if (!document.hidden) report(); }; document.addEventListener('visibilitychange', vis); return () => { clearInterval(t); document.removeEventListener('visibilitychange', vis); }; }, [signedIn, hasProfile]);
+  useEffect(() => { if (pos) report(); }, [!!pos]);
+  const locate = () => { tap(); if (pos) setFocus(f => ({ ...pos, n: (f?.n ?? 0) + 1 })); else { setNote(loc === 'denied' ? 'Location is off for FOMO. Turn it on in your settings.' : 'Finding you…'); startLocation(); } };
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 6000); return () => clearTimeout(t); }, [note]);
   const checkIn = (v: Venue) => {
     tap();
@@ -210,9 +249,9 @@ export default function App() {
       if (hereAt === v.id) { run(() => api.leave()); return; }
       (async () => {
         try {
-          const at = await position(true);
-          const ok = await api.checkIn(v.id, at ?? undefined); await refresh();
-          setNote(ok ? `You're at ${v.name}. Entry counted.` : `Checked in at ${v.name}. Open FOMO when you get there and your entry will count.`);
+          await api.checkIn(v.id); await refresh();
+          setNote(atVenue === v.id ? `Checked in at ${v.name}.` : `You're going to ${v.name}. Be there 3 minutes and your entry counts.`);
+          report();
         } catch (e) { setErr(e instanceof Error ? e.message : 'That did not go through. Try again.'); }
       })();
     }
@@ -223,17 +262,15 @@ export default function App() {
   };
   const removeFriend = (f: Friend, block: boolean) => { if (L) run(() => block ? api.block(f.id) : api.removeFriend(f.id)); else setFriends(x => x.filter(q => q.id !== f.id)); if (block) setBlocked(x => [...x, f]); close(); };
   const patchMe = (p: Parameters<typeof api.saveMe>[0]) => { if (L) run(() => api.saveMe(p)); };
-  // A profile photo is cropped to a small square on the phone before it is saved, so the original never leaves the device.
-  const pickPhoto = (file?: File | null) => {
+  // Profile photo: pick one, position it in the circle, save the small crop. The larger original stays on this phone so it can be re-adjusted.
+  const pickPhoto = async (file?: File | null) => {
     if (!file) return;
-    const url = URL.createObjectURL(file); const img = new Image();
-    img.onload = () => {
-      const size = 160, c = document.createElement('canvas'); c.width = c.height = size; const k = Math.min(img.width, img.height);
-      c.getContext('2d')!.drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, size, size); URL.revokeObjectURL(url);
-      const data = c.toDataURL('image/jpeg', 0.82); setAvatar(data); save('avatar', data); patchMe({ avatar: data });
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); setErr('That photo could not be read. Try another one.'); };
-    img.src = url;
+    try { setCrop({ src: await readPhoto(file) }); } catch { setErr('That photo could not be read. Try another one.'); }
+  };
+  const adjustPhoto = () => { const src = load('avatarSrc', ''); setCrop(src ? { src, start: load<Crop | undefined>('avatarCrop', undefined) } : { src: avatar }); };
+  const savePhoto = (data: string, c: Crop) => {
+    if (crop && crop.src !== avatar) { try { save('avatarSrc', crop.src); save('avatarCrop', c); } catch { /* no room to keep the original; the crop itself is still saved */ } }
+    setAvatar(data); save('avatar', data); patchMe({ avatar: data }); setCrop(null);
   };
   const inviteUrl = `${SITE}/${me.handle ? '?invite=' + encodeURIComponent(me.handle) : ''}`;
   const shareInvite = async () => {
@@ -247,7 +284,7 @@ export default function App() {
     <div className="app">
       {tab === 'explore' && (
         <div className="explore">
-          <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} eventInfo={kind === 'event' ? eventInfo : undefined} locked={locked} onLocked={n => setNote(`${n} is coming soon.`)} area={area} />
+          <MapView venues={venues} later={later} dark={dark} onPick={setOpen} friendsAt={friendsOnMap} city={city} eventInfo={kind === 'event' ? eventInfo : undefined} locked={locked} onLocked={n => setNote(`${n} is coming soon.`)} area={area} me={pos} focus={focus} />
           <div className="controls">
             <div className="search">{Icon.search}<input className="grow searchin" type="search" enterKeyHint="search" aria-label={`Search places in ${city.name}`} placeholder={`Search ${city.name}`} value={q} onChange={e => setQ(e.target.value)} />{q ? <button className="citybtn" onClick={() => setQ('')}>Clear</button> : <button className="citybtn" onClick={() => setSheet('city')}>Change city</button>}</div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -314,6 +351,7 @@ export default function App() {
               })}
             </div>
           ) : null}
+          {!q.trim() && view === 'map' && <button className={'locate' + (out.length > 0 && topSpot ? ' up' : '')} onClick={locate} aria-label="Go to my location"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.5 3.5L3.8 10.4c-.6.3-.6 1.100 0 1.300l6.300 2.200 2.200 6.300c.2.6 1 .6 1.300 0L20.500 3.500z" /></svg></button>}
           {!q.trim() && view === 'map' && <button className={'balance' + (out.length > 0 && topSpot ? ' up' : '')} onClick={() => setSheet('drawing')} aria-label={`${entries} entries in the ${month} drawing`}><svg aria-hidden="true" width="44" height="30" viewBox="0 0 44 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M5 2h34a3 3 0 0 1 3 3v5.500a4.500 4.500 0 0 0 0 9V25a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-5.500a4.500 4.500 0 0 0 0-9V5a3 3 0 0 1 3-3z" /></svg><b>{entries}</b></button>}
           {!q.trim() && view === 'map' && out.length > 0 && topSpot && (
             <button className="card friends-card" onClick={() => setTab('friends')}>
@@ -413,6 +451,15 @@ export default function App() {
               </section>}
             </>);
           })()}
+          {friends.filter(f => f.close && !iShare(f) && !laterAdds.includes(f.id)).map(f => (
+            <div key={'c' + f.id} className="card col" style={{ padding: 16, gap: 12 }}>
+              <div className="row"><Avatar initials={f.initials} src={f.avatar} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13, lineHeight: 1.4 }}>Added you as a close friend. You can see where they are going. Add them back so they can see you.</span></span></div>
+              <div className="row" style={{ gap: 8 }}>
+                <button className="btn small" style={{ flex: 1 }} onClick={() => { tap(); if (L) run(() => api.setClose(f.id, true)); else setFriends(x => x.map(q => q.id === f.id ? { ...q, myClose: true } : q)); }}>Add back</button>
+                <button className="btn small ghost" style={{ flex: 1 }} onClick={() => setLaterAdds(x => { const n = [...x, f.id]; save('laterAdds', n); return n; })}>Not now</button>
+              </div>
+            </div>
+          ))}
           {requests.map(r => (
             <section key={r.id} className="card col" style={{ gap: 12, padding: 16 }}>
               <h2 className="h2">Friend request</h2>
@@ -525,10 +572,12 @@ export default function App() {
               {fs.map(f => <div key={f.id} className="row"><Avatar initials={f.initials} src={f.avatar} size={40} /><span className="grow" style={{ fontSize: 15, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.status === 'here' ? 'Here now' : f.goingAt ? `Going at ${f.goingAt}` : 'Going'}</span></div>)}
             </div>}
             <div className="col" style={{ gap: 10 }}>
-              {today && <button className={'btn' + (here ? ' on' : '')} aria-pressed={here} onClick={() => checkIn(venue)}>{here ? `${L && !verified ? 'Checked in' : "You're here"} · ${hours === 0 ? (venue.closes !== 'late' ? `until it closes at ${venue.closes}` : 'until it closes') : `for ${hours} hours`} · tap to leave` : 'Check in'}</button>}
-              {today && here && L && !verified && <button className="btn ghost" onClick={() => arrive(true)}>I'm here now · count my entry</button>}
-              <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
+              {today && L && atVenue === venue.id && <div className="stat herecard"><span className="heredot" aria-hidden="true" /><span className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>You're here</span><span className="muted" style={{ fontSize: 13 }}>{verified && here ? 'Entry counted. You drop off the map when you leave.' : 'You drop off the map when you leave.'}</span></span></div>}
+              {today && <button className={'btn' + (here ? ' on' : '')} aria-pressed={here} onClick={() => checkIn(venue)}>{here ? (L ? (atVenue === venue.id ? 'Checked in · tap to undo' : "You're going · tap to cancel") : `You're here · ${hours === 0 ? (venue.closes !== 'late' ? `until it closes at ${venue.closes}` : 'until it closes') : `for ${hours} hours`} · tap to leave`) : L ? "Check in · I'm going" : 'Check in'}</button>}
+              {today && L && here && atVenue !== venue.id && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>{loc === 'denied' || loc === 'none' ? "Your close friends see you're going. Location is off, so FOMO cannot tell when you arrive and this check-in will not earn an entry." : "Your close friends see you're going. Once you've been here 3 minutes you show as here, and your entry counts."}</p>}
+              {today && L && here && atVenue !== venue.id && loc === 'denied' && <button className="btn ghost" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>}
+              {!(today && L) && <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>}
+              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Close friends see your name; everyone else just sees the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
             </div>
           </div>
         </>);
@@ -621,7 +670,7 @@ export default function App() {
             <Avatar initials={(draft.name || 'You').slice(0, 2).toUpperCase()} src={avatar || undefined} size={76} />
             <span className="col" style={{ gap: 6, alignItems: 'flex-start' }}>
               <label className="chip photo-pick">{avatar ? 'Change photo' : 'Add a photo'}<input type="file" accept="image/*" onChange={e => { pickPhoto(e.target.files?.[0]); e.target.value = ''; }} /></label>
-              {avatar && <button type="button" className="citybtn" style={{ padding: '0 4px', height: 32 }} onClick={() => { setAvatar(''); save('avatar', ''); patchMe({ avatar: null }); }}>Remove photo</button>}
+              {avatar && <span className="row" style={{ gap: 14 }}><button type="button" className="citybtn" style={{ padding: '0 4px', height: 32 }} onClick={adjustPhoto}>Adjust</button><button type="button" className="citybtn" style={{ padding: '0 4px', height: 32 }} onClick={() => { setAvatar(''); save('avatar', ''); save('avatarSrc', ''); patchMe({ avatar: null }); }}>Remove</button></span>}
             </span>
           </div>
           <label htmlFor="pname" className="h2">Name</label>
@@ -681,6 +730,20 @@ export default function App() {
 
       {err && <button className="toast" role="alert" onClick={() => setErr('')}>{err}</button>}
       {note && !err && <button className="toast ok" role="status" onClick={() => setNote('')}>{note}</button>}
+      {crop && <PhotoCrop src={crop.src} start={crop.start} onSave={savePhoto} onCancel={() => setCrop(null)} />}
+      {L && signedIn && hasProfile && loc === 'denied' && !locLater && <div className="gate" role="dialog" aria-modal="true" aria-label="Turn on location">
+        <span className="gate-ic"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.200-7-11.500a7 7 0 0 1 14 0C19 14.800 12 21 12 21z" /><circle cx="12" cy="9.500" r="2.500" /></svg></span>
+        <h1 className="serif" style={{ fontSize: 30, fontWeight: 600, lineHeight: 1.15 }}>FOMO works best with location on</h1>
+        <p className="muted" style={{ fontSize: 15, lineHeight: 1.55 }}>It is how FOMO knows you actually showed up. Without it you can still browse and check in, but you will not show as here and your check-ins cannot earn drawing entries.</p>
+        <div className="stat col" style={{ gap: 8, textAlign: 'left', fontSize: 14, lineHeight: 1.5 }}>
+          <p><b>Only at venues.</b> Nobody sees you at home, at work or on the way.</p>
+          <p><b>Never your exact spot.</b> Close friends see the venue. Everyone else sees a crowd level.</p>
+          <p><b>Never stored or sold.</b> Your position is checked against venue addresses and thrown away.</p>
+        </div>
+        <button className="btn" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>
+        <button className="btn ghost" onClick={() => { save('locLater', Date.now()); setLocLater(true); }}>Not now</button>
+        <p className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>If the button does nothing, location was turned off for FOMO earlier. On iPhone: Settings → Privacy & Security → Location Services → FOMO (or Safari) → While Using.</p>
+      </div>}
       {L && signedIn === false && <SignIn />}
       {L && signedIn && hasProfile === false && <Onboard onDone={refresh} />}
       {!L && !welcomed && (

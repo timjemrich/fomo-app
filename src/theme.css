@@ -184,3 +184,28 @@ div.search { padding-right: 8px; }
 .lockpin small { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: #EDB95A; }
 .lockpin.hide { display: none; }
 .tag.late { margin-top: 4px; color: var(--friend); border-color: var(--friend); }
+
+/* The shade outside the open area: a picture layer above the map, blurred so the edge is one soft fade at any zoom. */
+.map .fogmap { position: absolute !important; pointer-events: none; opacity: .5; filter: blur(7px); -webkit-filter: blur(7px); }
+.map .fogmap canvas { outline: none; }
+/* "You are here": gold centre, cream ring, slow soft pulse. Only this phone shows it. */
+.medot { width: 18px; height: 18px; border-radius: 50%; background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); border: 3px solid #FCF9F2; box-shadow: 0 1px 6px rgba(38,36,29,.45); pointer-events: none; }
+.medot i { position: absolute; inset: -3px; border-radius: 50%; border: 2px solid rgba(237,185,90,.75); animation: mepulse 2.6s ease-out infinite; }
+@keyframes mepulse { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(3.1); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .medot i { animation: none; opacity: 0; } }
+/* Locate button: sits above the entries circle. */
+.locate { position: absolute; right: 21px; bottom: 82px; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line, rgba(38,36,29,.12)); background: var(--card); color: var(--text); display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(38,36,29,.18); z-index: 5; }
+.locate.up { bottom: 162px; }
+.locate svg { transform: translate(-1px, 1px); }
+/* "You're here" on a venue. */
+.herecard { flex-direction: row; align-items: center; gap: 12px; }
+.heredot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); box-shadow: 0 0 0 4px rgba(237,185,90,.25); }
+/* Photo positioning screen. */
+.cropper { position: fixed; inset: 0; z-index: 60; background: var(--ground); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 24px; }
+.cropframe { position: relative; overflow: hidden; border-radius: 28px; background: #26241D; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.cropframe img { position: absolute; max-width: none; pointer-events: none; -webkit-user-drag: none; }
+.cropring { position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 200px rgba(38,36,29,.58); border: 2px solid rgba(252,249,242,.9); pointer-events: none; }
+.cropzoom { width: 280px; accent-color: #EDB95A; }
+/* Location is required: the screen shown until it is on. */
+.gate { position: fixed; inset: 0; z-index: 55; background: var(--ground); display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 28px 24px; text-align: center; overflow-y: auto; }
+.gate-ic { width: 64px; height: 64px; border-radius: 50%; align-self: center; display: flex; align-items: center; justify-content: center; color: #26241D; background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); }

@@ -81,10 +81,14 @@ export async function loadCity(city: string, day = today()): Promise<(Venue & { 
 // Whereabouts of the people who share with me, by venue only. The database applies close-friend, ghost and block rules.
 export const friendsOut = async (day = today()) => check(await need().rpc('friends_out', { p_day: day })) as { friend_id: string; display_name: string; venue_id: string; status: 'here' | 'going' }[];
 
-// Checks me in. A position is optional: with one at the venue the check-in is verified right away. Returns whether it is verified.
-export const checkIn = async (venueId: string, at?: { lat: number; lng: number }) => check(await need().rpc('check_in', { p_venue: venueId, p_lat: at?.lat ?? null, p_lng: at?.lng ?? null })) as boolean;
-// Confirms my current check-in if this position is at its venue. Returns whether it is now verified.
-export const verifyCheckin = async (at: { lat: number; lng: number }) => check(await need().rpc('verify_checkin', { p_lat: at.lat, p_lng: at.lng })) as boolean;
+// Checks me in: "I'm going". It does not mark me as there; that only happens when the phone arrives (herePing).
+export const checkIn = async (venueId: string) => check(await need().rpc('check_in', { p_venue: venueId })) as boolean;
+// The phone reports where it is. The answer says what that means: nothing nearby, waiting out the three minutes at a venue, or here.
+// entry is true on the one report where a check-in made beforehand turns into an arrival.
+export interface Here { state: 'none' | 'waiting' | 'here'; venue_id?: string; venue?: string; entry?: boolean; wait?: number; checked_in?: boolean }
+export const herePing = async (at: { lat: number; lng: number }) => check(await need().rpc('here_ping', { p_lat: at.lat, p_lng: at.lng })) as Here;
+// Where I am counted right now, if anywhere.
+export const hereNow = async () => check(await need().rpc('here_now')) as string | null;
 // Permanently deletes my account and everything tied to it.
 export const deleteMe = async () => { check(await need().rpc('delete_me')); };
 export const leave = async () => { const id = await myId(); if (id) check(await need().from('checkins').delete().eq('user_id', id)); };

@@ -10,6 +10,9 @@ const as = async n => { await db.exec(`reset role; select set_config('request.jw
 const admin = async () => { await db.exec('reset role;'); };
 const q = async (sql) => (await db.query(sql)).rows;
 const fails = async (sql) => { try { await db.exec(sql); return false; } catch { return true; } };
+// The phone reports from a venue, three minutes pass, it reports again: now the person counts as there.
+const at = v => `(select lat from venues where id = '${v}'), (select lng from venues where id = '${v}')`;
+const arrive = async (n, v) => { await as(n); await db.exec(`select here_ping(${at(v)})`); await admin(); await db.exec(`update presence set since = now() - interval '4 minutes' where user_id = '${id(n)}'`); await as(n); return (await q(`select here_ping(${at(v)}) as r`))[0].r; };
 
 // Stand-ins for what Supabase provides.
 await db.exec(`
@@ -25,11 +28,14 @@ for (let n = 1; n <= 12; n++) await db.exec(`insert into auth.users values ('${i
 await db.exec(`insert into venues (id, name, type, city, lat, lng, closing_time) values ('v1', 'Test Club', 'club', 'tampa', 27.95, -82.45, '03:00'), ('v2', 'No Hours Bar', 'bar', 'tampa', 27.96, -82.46, null);`);
 
 // 1. Minimum crowd: 7 people is still Quiet, 8 is Lively; "going" is hidden below 8.
-for (let n = 1; n <= 7; n++) { await as(n); await db.exec(`select check_in('v1', (select lat from venues where id = 'v1'), (select lng from venues where id = 'v1')); insert into plans values (auth.uid(), 'v1', current_date);`); }
+for (let n = 1; n <= 7; n++) { await as(n); await db.exec(`select check_in('v1'); insert into plans values (auth.uid(), 'v1', current_date);`); await arrive(n, 'v1'); }
 await as(12);
 let c = (await q(`select * from crowd_for_city('tampa') where venue_id = 'v1'`))[0];
 ok('7 people shows Quiet, no going number', c.level === 'Quiet' && c.going === null, JSON.stringify(c));
-await as(8); await db.exec(`select check_in('v1', (select lat from venues where id = 'v1'), (select lng from venues where id = 'v1')); insert into plans values (auth.uid(), 'v1', current_date);`);
+await as(8); await db.exec(`select check_in('v1'); insert into plans values (auth.uid(), 'v1', current_date);`);
+await as(12);
+ok('checking in from the couch does not count as being there', (await q(`select * from crowd_for_city('tampa') where venue_id = 'v1'`))[0].level === 'Quiet');
+await arrive(8, 'v1');
 await as(12);
 c = (await q(`select * from crowd_for_city('tampa') where venue_id = 'v1'`))[0];
 ok('8 people shows Lively with going = 8', c.level === 'Lively' && c.going === 8, JSON.stringify(c));
@@ -66,11 +72,12 @@ await as(1); await db.exec(`update profiles set share_live = 'close' where id = 
 await as(1);
 ok('requester cannot mark the other side close', await fails(`update friendships set addressee_close = true where requester = auth.uid() and addressee = '${id(9)}'`));
 await db.exec(`update friendships set requester_close = true where requester = auth.uid() and addressee = '${id(9)}'`);
-await as(9); await db.exec(`select check_in('v1')`);
+await db.exec(`insert into plans values (auth.uid(), 'v2', current_date)`);
+await arrive(9, 'v1'); await as(9);
 f = await q(`select * from friends_out()`);
 ok('the person I marked close sees where I am and where I am going', f.filter(x => x.status === 'here').length === 1 && f.filter(x => x.status === 'going').length === 1, JSON.stringify(f));
 const feed = await q(`select * from friends_feed()`);
-ok('the feed lists the same activity with the venue name', feed.length === 2 && feed.every(x => x.venue_name === 'Test Club'), JSON.stringify(feed));
+ok('the feed lists the same activity with the venue name', feed.some(x => x.status === 'here' && x.venue_name === 'Test Club') && feed.some(x => x.status === 'going' && x.venue_name === 'No Hours Bar'), JSON.stringify(feed));
 await as(1);
 ok('I do not see them until they mark me back', (await q(`select * from friends_out()`)).length === 0 && (await q(`select * from friends_feed()`)).length === 0);
 await as(9);
@@ -136,27 +143,52 @@ ok('can request a table', !(await fails(`insert into table_requests (user_id, ve
 ok('can log a ticket tap', !(await fails(`insert into ticket_clicks (user_id, event_id) select auth.uid(), id from events limit 1`)));
 ok('cannot read reports', await fails(`select * from reports`));
 
-// 11b. Drawing entries: each place checked into on a night is one entry, repeats at the same place do not add more, and nobody can add entries by hand.
+// 11b. Drawing entries: checking in and then showing up is one entry per place per night; repeats add nothing; nobody can add entries by hand.
 await as(1);
 const before = (await q(`select count(*)::int as n from checkin_nights where user_id = auth.uid()`))[0].n;
-await db.exec(`select check_in('v2', (select lat from venues where id = 'v2'), (select lng from venues where id = 'v2')); select check_in('v2', (select lat from venues where id = 'v2'), (select lng from venues where id = 'v2')); select check_in('v1', (select lat from venues where id = 'v1'), (select lng from venues where id = 'v1')); select check_in('v2', (select lat from venues where id = 'v2'), (select lng from venues where id = 'v2'));`);
+await db.exec(`select check_in('v2')`); const first = await arrive(1, 'v2');
+await db.exec(`select check_in('v2'); select here_ping(${at('v2')});`);
+await db.exec(`select check_in('v1')`); await arrive(1, 'v1'); await as(1);
 const after = (await q(`select count(*)::int as n, count(distinct venue_id)::int as v from checkin_nights where user_id = auth.uid()`))[0];
-ok('one entry per place per night, repeats ignored', after.n === after.v && after.n === 2 && before <= 2);
+ok('one entry per place per night, repeats ignored', first.entry === true && after.n === after.v && after.n === 2 && before === 1, JSON.stringify([first, after, before]));
 ok('cannot add an entry by hand', await fails(`insert into checkin_nights values (auth.uid(), current_date - 3, 'v1')`));
 await as(2);
 ok("cannot see someone else's entries", (await q(`select count(*)::int as n from checkin_nights where user_id <> auth.uid()`))[0].n === 0);
 
-// 11c. Checking in works from anywhere, but the drawing entry only lands once the phone is at the venue.
+// 11c. Checking in works from anywhere and shows as going; the entry lands only after three minutes at the venue.
 await as(3);
 const ent = async () => (await q(`select count(*)::int as n from checkin_nights where user_id = auth.uid() and venue_id = 'v2'`))[0].n;
 const e0 = await ent();
 ok('can check in ahead without a location', !(await fails(`select check_in('v2')`)));
-ok('an unverified check-in earns no entry', (await ent()) === e0);
-await db.exec(`select verify_checkin((select lat from venues where id = 'v2') + 0.01, (select lng from venues where id = 'v2'))`);
-ok('still no entry while far away', (await ent()) === e0);
-await db.exec(`select verify_checkin((select lat from venues where id = 'v2') + 0.0005, (select lng from venues where id = 'v2'))`);
-ok('arriving verifies the check-in and earns the entry', (await ent()) === e0 + 1 && (await q(`select verified from checkins where user_id = auth.uid()`))[0].verified === true);
+ok('a check-in by itself earns no entry', (await ent()) === e0);
+let r = (await q(`select here_ping((select lat from venues where id = 'v2') + 0.01, (select lng from venues where id = 'v2')) as r`))[0].r;
+ok('far away: not there, no entry', r.state === 'none' && (await ent()) === e0);
+r = (await q(`select here_ping((select lat from venues where id = 'v2') + 0.0004, (select lng from venues where id = 'v2')) as r`))[0].r;
+ok('at the door: waiting out the three minutes, no entry yet', r.state === 'waiting' && r.venue_id === 'v2' && (await ent()) === e0 && (await q(`select here_now() as v`))[0].v === null, JSON.stringify(r));
+r = await arrive(3, 'v2');
+ok('after three minutes: here, and the check-in earns the entry', r.state === 'here' && r.entry === true && (await ent()) === e0 + 1 && (await q(`select verified from checkins where user_id = auth.uid()`))[0].verified === true, JSON.stringify(r));
 ok('cannot mark a check-in verified by hand', await fails(`update checkins set verified = true where user_id = auth.uid()`));
+ok('cannot read or write presence directly', await fails(`select * from presence`) && await fails(`insert into presence (user_id, venue_id, confirmed) values (auth.uid(), 'v1', true)`));
+r = (await q(`select here_ping((select lat from venues where id = 'v2') + 0.0007, (select lng from venues where id = 'v2')) as r`))[0].r;
+ok('still counted a little past the door (about 250 ft)', r.state === 'here');
+r = (await q(`select here_ping((select lat from venues where id = 'v2') + 0.002, (select lng from venues where id = 'v2')) as r`))[0].r;
+ok('walking away ends it at once', r.state === 'none' && (await q(`select here_now() as v`))[0].v === null && (await q(`select * from checkins`)).length === 0);
+// Showing up without checking in: on the map, no entry. Checking in after already being counted does not earn one either.
+await as(4); const n0 = (await q(`select count(*)::int as n from checkin_nights where user_id = auth.uid()`))[0].n;
+r = await arrive(4, 'v2');
+ok('arriving without a check-in shows me there but earns no entry', r.state === 'here' && r.entry === false && (await q(`select here_now() as v`))[0].v === 'v2' && (await q(`select count(*)::int as n from checkin_nights where user_id = auth.uid()`))[0].n === n0, JSON.stringify(r));
+await db.exec(`select check_in('v2')`); r = (await q(`select here_ping(${at('v2')}) as r`))[0].r;
+ok('checking in after I am already counted earns no entry', r.entry === false && (await q(`select count(*)::int as n from checkin_nights where user_id = auth.uid()`))[0].n === n0);
+// Two places side by side: the one I checked into wins over the nearer one.
+await admin(); await db.exec(`insert into venues (id, name, type, city, lat, lng) values ('v3', 'Next Door', 'bar', 'tampa', (select lat from venues where id = 'v2') + 0.0003, (select lng from venues where id = 'v2'))`);
+await as(5); await db.exec(`select check_in('v2')`);
+r = (await q(`select here_ping((select lat from venues where id = 'v2') + 0.00025, (select lng from venues where id = 'v2')) as r`))[0].r;
+ok('next-door venues: counted at the one I checked into', r.venue_id === 'v2', JSON.stringify(r));
+await as(6); r = (await q(`select here_ping((select lat from venues where id = 'v2') + 0.00025, (select lng from venues where id = 'v2')) as r`))[0].r;
+ok('next-door venues with no check-in: counted at the nearest', r.venue_id === 'v3', JSON.stringify(r));
+await admin(); await db.exec(`update presence set seen_at = now() - interval '40 minutes' where user_id = '${id(4)}'`);
+await as(4);
+ok('a phone not heard from for 30 minutes stops counting', (await q(`select here_now() as v`))[0].v === null);
 
 // 11d. Invites: a new person who joined through my link is one entry for me, once, and never by hand.
 await as(11);

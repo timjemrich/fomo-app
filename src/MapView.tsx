@@ -34,17 +34,17 @@ function ring(lng: number, lat: number, km: number): Ring {
   for (let i = 0; i <= 72; i++) { const a = (i / 72) * 2 * Math.PI; pts.push([lng + (km / (111.32 * Math.cos(lat * Math.PI / 180))) * Math.cos(a), lat + (km / 110.57) * Math.sin(a)]); }
   return pts;
 }
-// steps = the outline pushed outward a little at a time. One light layer of shade per step adds up to a soft, feathered edge;
-// without steps the shade simply starts at the line.
+// Everything outside the open area is shaded. The shade is drawn on its own layer above the map and blurred as a picture,
+// so its edge is one smooth fade that looks the same at every zoom level instead of a line or a stack of bands.
 const world: Ring = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
-const fogData = (holes: Ring[], steps?: Ring[][]) => { const layers = steps?.length ? steps : [holes]; const o = 1 - Math.pow(0.5, 1 / layers.length); return { type: 'FeatureCollection' as const, features: [
-  ...layers.map(h => ({ type: 'Feature' as const, properties: { k: 'shade', o }, geometry: { type: 'Polygon' as const, coordinates: [world, ...h] } })),
-  { type: 'Feature' as const, properties: { k: 'edge', o: 0 }, geometry: { type: 'MultiLineString' as const, coordinates: holes } },
-] }; };
-export default function MapView({ venues, later, dark, onPick, friendsAt, city, eventInfo, locked = [], onLocked, area }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, { i: string; a?: string }[]>; eventInfo?: Record<string, string>; locked?: City[]; onLocked?: (name: string) => void; area?: Ring[] }) {
+const fogData = (holes: Ring[]) => ({ type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, properties: {}, geometry: { type: 'Polygon' as const, coordinates: [world, ...holes] } }] });
+const FOG_MARGIN = 40;   // the shade layer overhangs the screen by this much so the blur has something to work with at the edges
+export default function MapView({ venues, later, dark, onPick, friendsAt, city, eventInfo, locked = [], onLocked, area, me, focus }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, { i: string; a?: string }[]>; eventInfo?: Record<string, string>; locked?: City[]; onLocked?: (name: string) => void; area?: Ring[]; me?: { lat: number; lng: number } | null; focus?: { lat: number; lng: number; n: number } | null }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
+  const fogMap = useRef<maplibregl.Map | null>(null);
+  const meMark = useRef<maplibregl.Marker | null>(null);
   const layout = useRef<() => void>(() => {});
   const pick = useRef(onPick); pick.current = onPick;
   const lockTap = useRef(onLocked); lockTap.current = onLocked;
@@ -75,6 +75,18 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
         for (const k of locks) { const p = m.project(k.ll); const box = [p.x - k.w / 2, p.y - 24, p.x + k.w / 2, p.y + 24]; const hit = placed.some(q => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1]); k.el.classList.toggle('hide', hit); if (!hit) placed.push(box); }
       };
       lockLayout.current();
+      // The shade layer: a second, picture-only map that follows the first one's every move.
+      if (locked.length) {
+        try {
+          const holder = document.createElement('div'); holder.className = 'fogmap'; holder.style.inset = `-${FOG_MARGIN}px`;
+          m.getCanvas().insertAdjacentElement('afterend', holder);
+          const f = new maplibregl.Map({ container: holder, interactive: false, attributionControl: false, fadeDuration: 0, center: m.getCenter(), zoom: m.getZoom(),
+            style: { version: 8, sources: { fog: { type: 'geojson', data: fogData([ring(city.lng, city.lat, 30)]) } }, layers: [{ id: 'fog', type: 'fill', source: 'fog', paint: { 'fill-color': '#2B2A20', 'fill-opacity': 1, 'fill-antialias': false } }] } });
+          m.on('move', () => f.jumpTo({ center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() }));
+          m.on('resize', () => f.resize());
+          fogMap.current = f;
+        } catch { /* no second picture layer on this device: the map simply has no shade */ }
+      }
     } catch { return; } // no WebGL: the list view still works
     map.current = m;
     // If the base map cannot load (offline, blocked), fall back to a plain ground so the glow and venues still show.
@@ -91,7 +103,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       });
       m.setStyle({ version: 8, sources, layers });
     });
-    return () => { m.remove(); map.current = null; };
+    return () => { fogMap.current?.remove(); fogMap.current = null; meMark.current = null; m.remove(); map.current = null; };
   }, [dark]);
 
   // Changing city glides the map there.
@@ -105,18 +117,6 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
         const count = later ? v.goingTonight : v.hereNow;
         return { type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [v.lng, v.lat] }, properties: { step: levelStep(levelFor(count)) } };
       }) };
-      // Shade over everywhere that is not open yet, drawn under the crowd glow.
-      if (locked.length) {
-        const fog = fogData(city.border ? city.border : area?.length ? area : [ring(city.lng, city.lat, 30)], city.border ? city.feather : undefined);
-        const fs = m.getSource('fog') as maplibregl.GeoJSONSource | undefined;
-        if (fs) fs.setData(fog);
-        else {
-          const under = m.getLayer('crowd-halo') ? 'crowd-halo' : undefined;
-          m.addSource('fog', { type: 'geojson', data: fog });
-          m.addLayer({ id: 'fog', type: 'fill', source: 'fog', filter: ['==', ['get', 'k'], 'shade'], paint: { 'fill-color': '#2B2A20', 'fill-opacity': ['get', 'o'], 'fill-antialias': false } }, under);
-          m.addLayer({ id: 'fog-edge', type: 'line', source: 'fog', filter: ['==', ['get', 'k'], 'edge'], layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': '#26241D', 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 11, 1, 14, 1.4], 'line-opacity': 0.28 } }, under);
-        }
-      }
       const src = m.getSource('crowd') as maplibregl.GeoJSONSource | undefined;
       if (src) src.setData(data);
       else {
@@ -181,5 +181,20 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     return () => { m.off('styledata', safe); };
   }, [venues, later, dark, friendsAt, eventInfo, area]);
 
+  // The open area: the city's drawn border, or the outline of its venues, or a plain circle until those have loaded.
+  useEffect(() => {
+    const f = fogMap.current; if (!f) return;
+    const data = fogData(city.border ? city.border : area?.length ? area : [ring(city.lng, city.lat, 30)]);
+    const put = () => (f.getSource('fog') as maplibregl.GeoJSONSource | undefined)?.setData(data);
+    if (f.isStyleLoaded()) put(); else f.once('load', put);
+  }, [city.id, area, dark]);
+  // "You are here": a small dot only this phone shows.
+  useEffect(() => {
+    const m = map.current; if (!m) return;
+    if (!me) { meMark.current?.remove(); meMark.current = null; return; }
+    if (!meMark.current) { const d = document.createElement('div'); d.className = 'medot'; d.setAttribute('aria-label', 'You are here'); d.innerHTML = '<i></i>'; meMark.current = new maplibregl.Marker({ element: d }).setLngLat([me.lng, me.lat]).addTo(m); }
+    else meMark.current.setLngLat([me.lng, me.lat]);
+  }, [me?.lat, me?.lng, dark]);
+  useEffect(() => { if (focus) map.current?.flyTo({ center: [focus.lng, focus.lat], zoom: Math.max(map.current.getZoom(), 14.6), duration: 1100, essential: true }); }, [focus?.n]);
   return <div ref={el} className="map" />;
 }
