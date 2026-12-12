@@ -4,6 +4,7 @@ import { Avatar, Icon, Meter } from './ui';
 import * as api from './backend';
 import { outline } from './area';
 import { PhotoCrop, readPhoto, type Crop } from './crop';
+import * as native from './native';
 import { Onboard, SignIn } from './live';
 import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
 
@@ -82,6 +83,8 @@ export default function App() {
   const [pos, setPos] = useState<{ lat: number; lng: number } | null>(null);   // where this phone is; stays on the device except for the arrival check
   const [loc, setLoc] = useState<'checking' | 'ok' | 'denied' | 'none'>('checking');   // is location turned on for FOMO?
   const [locLater, setLocLater] = useState(() => Date.now() - load('locLater', 0) < 7 * 864e5);   // put off the "turn on location" suggestion for a week
+  const [nat, setNat] = useState<native.NativeStatus | null>(null);     // what the iPhone app is allowed to do (null in a browser)
+  const [alerts, setAlerts] = useState({ going: true, here: true, friends: true });   // which notifications I want
   const [focus, setFocus] = useState<{ lat: number; lng: number; n: number } | null>(null);   // ask the map to fly somewhere
   const [crop, setCrop] = useState<{ src: string; start?: Crop } | null>(null);   // photo being positioned
   const [laterAdds, setLaterAdds] = useState<string[]>(() => load('laterAdds', []));   // "added you as a close friend" cards I put off
@@ -157,10 +160,10 @@ export default function App() {
     if (!L || !signedIn) return;
     try {
       const prof = await api.loadMe();
-      if (!prof && !(await api.accountExists())) { await api.signOut(); return; } // stale sign-in from a removed account: back to the sign-in screen
+      if (!prof && !(await api.accountExists())) { await signOut(); return; } // stale sign-in from a removed account: back to the sign-in screen
       setHasProfile(!!prof);
       if (!prof) return;
-      setMe({ name: prof.display_name, handle: prof.handle ?? '' }); setAvatar(prof.avatar ?? ''); setGhost(prof.ghost); setShareLive(prof.share_live); setProfileVis(prof.is_public ? 'public' : 'friends'); setHours(prof.checkout_mode === 'close' ? 0 : prof.checkin_hours);
+      setMe({ name: prof.display_name, handle: prof.handle ?? '' }); setAvatar(prof.avatar ?? ''); setGhost(prof.ghost); setAlerts({ going: prof.notify_going !== false, here: prof.notify_here !== false, friends: prof.notify_friends !== false }); setShareLive(prof.share_live); setProfileVis(prof.is_public ? 'public' : 'friends'); setHours(prof.checkout_mode === 'close' ? 0 : prof.checkin_hours);
       // Joined through someone's link: credit them once, now that the profile exists.
       const inv = load('invite', ''); if (inv) { save('invite', ''); try { await api.claimInvite(inv); } catch { /* the link was not valid; nothing to credit */ } }
       const dayIso = api.localDay(day);
@@ -196,6 +199,20 @@ export default function App() {
   // Run a change against the backend, then reload what the screen shows.
   const run = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setErr(e instanceof Error ? e.message : 'That did not go through. Try again.'); } };
 
+  // Inside the iPhone app: give the phone its own key so it can report arrivals and receive notifications with FOMO closed.
+  useEffect(() => {
+    if (!L || !native.isNative || !signedIn || !hasProfile) return;
+    (async () => {
+      try {
+        let device = load('deviceKey', ''); if (!device) { device = await api.registerDevice(); save('deviceKey', device); }
+        setNat(await native.configure({ url: api.project.url, key: api.project.key, device }) ?? await native.status());
+      } catch { /* an older copy of the app, or no connection: FOMO still works while open */ }
+    })();
+    const back = () => { if (!document.hidden) native.status().then(st => st && setNat(st)); };   // coming back from Settings
+    document.addEventListener('visibilitychange', back); return () => document.removeEventListener('visibilitychange', back);
+  }, [signedIn, hasProfile]);
+  const signOut = async () => { await native.forget(); save('deviceKey', ''); await api.signOut(); };
+  const setAlert = (k: 'going' | 'here' | 'friends') => setAlerts(a => { const n = { ...a, [k]: !a[k] }; patchMe({ ['notify_' + k]: n[k] } as Parameters<typeof api.saveMe>[0]); return n; });
   // Someone sent me a friend request, or added me as a close friend: say so once, and put a dot on Friends.
   const firstAdds = useRef(true);
   const noticeAdds = (rq: Friend[], fr: Friend[]) => {
@@ -278,7 +295,7 @@ export default function App() {
     try { if (navigator.share) { await navigator.share({ title: 'FOMO', text, url: inviteUrl }); return; } } catch { return; /* closed the share sheet */ }
     try { await navigator.clipboard.writeText(inviteUrl); setNote('Invite link copied.'); } catch { setNote(inviteUrl); }
   };
-  const deleteAccount = async (erase = false) => { if (L) { try { if (erase) await api.deleteMe(); await api.signOut(); } catch (e) { if (erase) { setErr(e instanceof Error ? e.message : 'Could not delete the account. Try again.'); return; } } } KEYS.forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } }); window.location.reload(); };
+  const deleteAccount = async (erase = false) => { if (L) { try { if (erase) await api.deleteMe(); await signOut(); } catch (e) { if (erase) { setErr(e instanceof Error ? e.message : 'Could not delete the account. Try again.'); return; } } } KEYS.forEach(k => { try { localStorage.removeItem(k); } catch { /* ignore */ } }); window.location.reload(); };
 
   return (
     <div className="app">
@@ -524,6 +541,21 @@ export default function App() {
             <button className="setting" onClick={() => setSheet('nights')}><span>My nights</span><span className="muted" style={{ fontSize: 14 }}>Private</span></button>
             <button className="setting" onClick={() => setSheet('blocked')}><span>Blocked people</span><span className="muted" style={{ fontSize: 14 }}>{blocked.length || ''}</span></button>
           </section>
+          {L && <section className="card col" style={{ padding: 20, gap: 14 }}>
+            <h2 style={{ fontSize: 18, fontWeight: 600 }}>Notifications</h2>
+            {([['going', 'A close friend is going out', 'When someone who shares with you checks in'], ['here', 'A close friend arrives', 'When they actually get there'], ['friends', 'Friend requests', 'Requests, and when someone adds you as a close friend']] as const).map(([k, t, d]) => (
+              <div key={k} className="row" style={{ justifyContent: 'space-between', gap: 12 }}>
+                <label htmlFor={'al-' + k} className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 500 }}>{t}</span><span className="muted" style={{ fontSize: 12 }}>{d}</span></label>
+                <button id={'al-' + k} className="switch" role="switch" aria-checked={alerts[k]} onClick={() => { tap(); setAlert(k); }}><span aria-hidden="true" /></button>
+              </div>))}
+            {nat ? <>
+              {nat.push !== 'on' && <button className="btn small" onClick={async () => { tap(); if (nat.push === 'denied') await native.openSettings(); else { const st = await native.enablePush(); if (st) setNat(st); } }}>{nat.push === 'denied' ? 'Notifications are off · open Settings' : 'Turn on notifications on this phone'}</button>}
+              <div className="row" style={{ justifyContent: 'space-between', gap: 12, borderTop: '1px solid var(--line, rgba(38,36,29,.1))', paddingTop: 14 }}>
+                <span className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 500 }}>Notice when I arrive</span><span className="muted" style={{ fontSize: 12, lineHeight: 1.4 }}>{nat.location === 'always' ? 'On. FOMO sees you arrive and leave venues with the app closed. Nothing in between.' : 'Off. Right now FOMO only knows you arrived while the app is open.'}</span></span>
+                {nat.location !== 'always' && <button className="chip" style={{ background: 'var(--surface)', color: 'var(--text)', flexShrink: 0 }} onClick={async () => { tap(); if (nat.location === 'inuse' || nat.location === 'unset') { const st = await native.requestAlways(); if (st) setNat(st); if (st && st.location !== 'always') setNote('Choose "Change to Always Allow" when iOS asks, or set Location to Always in Settings.'); } else await native.openSettings(); }}>Turn on</button>}
+              </div>
+            </> : <p className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>Notifications arrive in the FOMO iPhone app. In a browser, updates show while FOMO is open.</p>}
+          </section>}
           <section className="card col" style={{ overflow: 'hidden' }}>
             <button className="setting" onClick={() => setSheet('location')}><span>How FOMO uses location</span></button>
             <button className="setting" style={{ color: 'var(--danger)' }} onClick={() => setSheet('delete')}><span>{L ? 'Sign out or delete account' : 'Delete account'}</span></button>

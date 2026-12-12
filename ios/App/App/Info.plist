@@ -5,7 +5,13 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>FOMO uses your location to show venues near you and to confirm you are at a venue when you check in.</string>
+	<string>FOMO uses your location to show venues near you and to know when you arrive at one. You only appear at a venue while you are there.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Choosing Always lets FOMO notice when you arrive at or leave a bar, club or event with the app closed, so you show up for your close friends and your check-ins earn entries. FOMO only reports venues, never where you are in between, and your position is never stored.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+	</array>
   <key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>

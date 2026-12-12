@@ -206,6 +206,60 @@ await as(12);
 ok('an old profile cannot claim an invite', (await q(`select claim_invite('user2') as r`))[0].r === false);
 ok('a profile photo must be a small JPEG', await fails(`update profiles set avatar = 'https://example.com/x.png' where id = auth.uid()`) && !(await fails(`update profiles set avatar = 'data:image/jpeg;base64,AAAA' where id = auth.uid()`)));
 
+// 11e. A phone's own key: reports arrivals with nobody signed in; a wrong key learns nothing; the key itself is never stored.
+await as(7); const dkey = (await q(`select register_device() as k`))[0].k;
+ok('a signed-in phone gets a long key', typeof dkey === 'string' && dkey.length === 64);
+ok('devices cannot be read directly', await fails(`select * from devices`));
+await admin();
+ok('only a hash of the key is stored', (await q(`select count(*)::int as n from devices where key_hash = '${dkey}'`))[0].n === 0 && (await q(`select count(*)::int as n from devices where user_id = '${id(7)}'`))[0].n === 1);
+await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); set role anon;`);
+r = (await q(`select device_ping('not-a-key', 27.96, -82.46) as r`))[0].r;
+ok('a wrong key is told nothing', r.state === 'none' && r.known === false && (await q(`select * from device_venues('not-a-key', 27.96, -82.46)`)).length === 0);
+ok('the right key gets the nearby venues to watch', (await q(`select * from device_venues('${dkey}', 27.96, -82.46)`)).length >= 2);
+r = (await q(`select device_ping('${dkey}', 27.96, -82.46) as r`))[0].r;
+ok('the phone reports with no one signed in: waiting', r.state === 'waiting' && r.venue_id === 'v2', JSON.stringify(r));
+await admin(); await db.exec(`update presence set since = now() - interval '4 minutes' where user_id = '${id(7)}'`);
+await db.exec(`reset role; set role anon;`);
+r = (await q(`select device_ping('${dkey}', 27.96, -82.46) as r`))[0].r;
+ok('three minutes later: here', r.state === 'here');
+ok('a phone can save where its notifications go', (await q(`select device_token('${dkey}', 'abc123') as r`))[0].r === true && (await q(`select device_token('nope', 'zzz') as r`))[0].r === false);
+ok('anonymous callers still cannot use the signed-in report', (await q(`select here_ping(27.96, -82.46) as r`).catch(() => [{ r: { state: 'denied' } }]))[0].r.state !== 'here');
+await admin(); await db.exec(`update presence set seen_at = now() - interval '2 hours' where user_id = '${id(7)}'`);
+await as(7);
+ok('a place reported by the phone itself holds for hours, not 30 minutes', (await q(`select here_now() as v`))[0].v === 'v2');
+
+// 11f. Notifications: queued for the people who can see me, once each, never in ghost mode, and only if they want that kind.
+await admin(); await db.exec(`delete from push_outbox`);
+const box = async (kind) => { await admin(); return q(`select user_id, kind, title, body from push_outbox where kind = '${kind}' order by id`); };
+await as(7); await db.exec(`update friendships set status = 'accepted' where requester = '${id(6)}' and addressee = auth.uid()`);
+await db.exec(`update friendships set addressee_close = true where requester = '${id(6)}' and addressee = auth.uid()`);
+await admin(); await db.exec(`delete from push_outbox`);
+await as(7); await db.exec(`select check_in('v1')`);
+let out = await box('going');
+ok('checking in tells the person I marked close, with the venue', out.length === 1 && out[0].user_id === id(6) && /Test Club/.test(out[0].body), JSON.stringify(out));
+await as(7); await db.exec(`select check_in('v1')`);
+ok('checking in again at the same place does not repeat it', (await box('going')).length === 1);
+await arrive(7, 'v1');
+out = await box('here');
+ok('arriving tells them too', out.length === 1 && out[0].user_id === id(6) && /just got to Test Club/.test(out[0].title), JSON.stringify(out));
+ok('outbox cannot be read by users', await (async () => { await as(6); return fails(`select * from push_outbox`); })());
+await as(6); await db.exec(`update profiles set notify_going = false, notify_here = false where id = auth.uid()`);
+await admin(); await db.exec(`delete from push_outbox`);
+await as(7); await db.exec(`select check_in('v2')`); await arrive(7, 'v2');
+ok('someone who switched those off gets neither', (await box('going')).length === 0 && (await box('here')).length === 0);
+await as(6); await db.exec(`update profiles set notify_going = true, notify_here = true where id = auth.uid()`);
+await as(7); await db.exec(`update profiles set ghost = true where id = auth.uid(); select check_in('v1');`);
+ok('ghost mode sends nothing', (await box('going')).length === 0);
+await as(7); await db.exec(`update profiles set ghost = false where id = auth.uid()`);
+await admin(); await db.exec(`delete from push_outbox`);
+await as(8); await db.exec(`insert into friendships (requester, addressee) values (auth.uid(), '${id(12)}')`);
+out = await box('request');
+ok('a friend request notifies the other person', out.length === 1 && out[0].user_id === id(12) && /User 8 sent you a friend request/.test(out[0].title), JSON.stringify(out));
+await as(12); await db.exec(`update friendships set status = 'accepted' where requester = '${id(8)}' and addressee = auth.uid()`);
+await db.exec(`update friendships set addressee_close = true where requester = '${id(8)}' and addressee = auth.uid()`);
+out = await box('close');
+ok('adding someone as a close friend notifies them', out.length === 1 && out[0].user_id === id(8) && /User 12 added you as a close friend/.test(out[0].title), JSON.stringify(out));
+
 // 12. Someone who is not signed in gets nothing.
 await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); set role anon;`);
 ok('not signed in: cannot read venues', await fails(`select * from venues`));

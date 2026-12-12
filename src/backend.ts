@@ -8,6 +8,8 @@ import type { EventItem, FeedItem, Friend, Level, Party, Venue, VenueType } from
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const key = (import.meta.env.VITE_SUPABASE_KEY ?? import.meta.env.VITE_SUPABASE_ANON_KEY) as string | undefined; // the publishable key
 export const live = !!(url && key);
+// The project address and the publishable key, for the iPhone app's own code. Both are public by design.
+export const project = { url: url ?? '', key: key ?? '' };
 const db: SupabaseClient | null = live ? createClient(url!, key!) : null;
 const need = () => { if (!db) throw new Error('Backend is not configured'); return db; };
 const check = <T,>(r: { data: T | null; error: { message: string } | null }): T => { if (r.error) throw new Error(r.error.message); return r.data as T; };
@@ -27,7 +29,7 @@ export const signOut = async () => { await need().auth.signOut(); };
 export const accountExists = async () => { const r = await need().auth.getUser(); return !r.error && !!r.data.user; };
 export const myId = async () => (await need().auth.getSession()).data.session?.user.id ?? null;
 
-export interface Me { display_name: string; handle: string | null; avatar: string | null; ghost: boolean; is_public: boolean; share_live: 'close' | 'friends'; checkout_mode: 'close' | 'hours'; checkin_hours: number; }
+export interface Me { display_name: string; handle: string | null; avatar: string | null; ghost: boolean; is_public: boolean; share_live: 'close' | 'friends'; checkout_mode: 'close' | 'hours'; checkin_hours: number; notify_going?: boolean; notify_here?: boolean; notify_friends?: boolean; }
 export const loadMe = async () => { const id = await myId(); return id ? check(await need().from('profiles').select('*').eq('id', id).maybeSingle()) as Me | null : null; };
 // Creating the profile needs every required field, so it is its own call; later edits change only what is passed.
 export const createMe = async (p: { display_name: string; handle: string; confirmed_adult: boolean }) => { const id = await myId(); if (id) check(await need().from('profiles').insert({ id, ...p })); };
@@ -87,6 +89,8 @@ export const checkIn = async (venueId: string) => check(await need().rpc('check_
 // entry is true on the one report where a check-in made beforehand turns into an arrival.
 export interface Here { state: 'none' | 'waiting' | 'here'; venue_id?: string; venue?: string; entry?: boolean; wait?: number; checked_in?: boolean }
 export const herePing = async (at: { lat: number; lng: number }) => check(await need().rpc('here_ping', { p_lat: at.lat, p_lng: at.lng })) as Here;
+// This phone's own key, made once per install. With it the iPhone app can report arrivals and receive notifications with FOMO closed.
+export const registerDevice = async () => check(await need().rpc('register_device')) as string;
 // Where I am counted right now, if anywhere.
 export const hereNow = async () => check(await need().rpc('here_now')) as string | null;
 // Permanently deletes my account and everything tied to it.
