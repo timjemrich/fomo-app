@@ -25,6 +25,7 @@ const TYPE_ICON: Record<string, string> = {
   afters: svg('<path d="M19.5 14.5A8 8 0 0 1 9.5 4.500a8 8 0 1 0 10 10z"/><path d="M17 4v3M15.500 5.5h3"/>'),
 };
 TYPE_ICON.afters = TYPE_ICON.club;
+const HEART = '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z"/></svg>';
 const LOCK = '<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="10" rx="2.500"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.500"/></svg>';
 // The part of the world that is open is cut out of a shade that covers everything else, with a clear line around it.
 // The open part is the city's drawn border. A city without one falls back to the outline of where its venues are,
@@ -39,7 +40,7 @@ function ring(lng: number, lat: number, km: number): Ring {
 const world: Ring = [[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]];
 const fogData = (holes: Ring[]) => ({ type: 'FeatureCollection' as const, features: [{ type: 'Feature' as const, properties: {}, geometry: { type: 'Polygon' as const, coordinates: [world, ...holes] } }] });
 const FOG_MARGIN = 40;   // the shade layer overhangs the screen by this much so the blur has something to work with at the edges
-export default function MapView({ venues, later, dark, onPick, friendsAt, city, eventInfo, locked = [], onLocked, area, me, focus }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, { i: string; a?: string }[]>; eventInfo?: Record<string, string>; locked?: City[]; onLocked?: (name: string) => void; area?: Ring[]; me?: { lat: number; lng: number } | null; focus?: { lat: number; lng: number; n: number } | null }) {
+export default function MapView({ venues, later, dark, onPick, friendsAt, city, eventInfo, locked = [], onLocked, area, me, focus, favs }: { city: City; venues: Venue[]; later: boolean; dark: boolean; onPick: (id: string) => void; friendsAt: Record<string, { i: string; a?: string }[]>; eventInfo?: Record<string, string>; locked?: City[]; onLocked?: (name: string) => void; area?: Ring[]; me?: { lat: number; lng: number } | null; focus?: { lat: number; lng: number; n: number } | null; favs?: Set<string> }) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
@@ -132,9 +133,10 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
         const count = later ? v.goingTonight : v.hereNow;
         const level = levelFor(count);
         const b = document.createElement('button');
-        b.className = 'pin' + (level === 'Quiet' ? ' quiet' : '');
+        const fav = !!favs?.has(v.id);
+        b.className = 'pin' + (level === 'Quiet' ? ' quiet' : '') + (fav ? ' fav' : '');
         b.setAttribute('aria-label', v.name);
-        b.innerHTML = '<span class="who"></span><span class="tagline"><span class="ic">' + (v.tonight || eventInfo?.[v.id] ? TYPE_ICON.event : TYPE_ICON[v.type]) + '</span><span class="txt"><b></b><small></small></span></span>';
+        b.innerHTML = '<span class="who"></span><span class="tagline"><span class="ic">' + (fav ? HEART : v.tonight || eventInfo?.[v.id] ? TYPE_ICON.event : TYPE_ICON[v.type]) + '</span><span class="txt"><b></b><small></small></span></span>';
         // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.
         const who = b.querySelector('.who')!;
         (friendsAt[v.id] ?? []).forEach(fr => { const a = document.createElement('span'); a.className = 'avatar' + (fr.a ? ' photo' : ''); if (fr.a) a.style.backgroundImage = `url(${fr.a})`; else a.textContent = fr.i; who.appendChild(a); });
@@ -147,9 +149,9 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       venues.forEach(v => {
         const count = later ? v.goingTonight : v.hereNow; const level = levelFor(count);
         // What earns a place on a crowded map: how busy it is, friends there, an event that night, then clubs.
-        const nf = (friendsAt[v.id] ?? []).length;
-        items.push({ v, el: null, mk: null, ll: [v.lng, v.lat], active: level !== 'Quiet' || nf > 0, w: Math.min(240, 62 + v.name.length * 7.4), h: nf ? 88 : 46,
-          score: levelStep(level) * 100 + count + nf * 60 + (v.tonight || eventInfo?.[v.id] ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) });
+        const nf = (friendsAt[v.id] ?? []).length; const fav = !!favs?.has(v.id);   // my favorite spots always keep their name on the map
+        items.push({ v, el: null, mk: null, ll: [v.lng, v.lat], active: level !== 'Quiet' || nf > 0 || fav, w: Math.min(240, 62 + v.name.length * 7.4), h: nf ? 88 : 46,
+          score: (fav ? 1000 : 0) + levelStep(level) * 100 + count + nf * 60 + (v.tonight || eventInfo?.[v.id] ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) });
       });
       items.sort((a, b) => b.score - a.score);
       // Zoomed out, only the spots that matter most show. Zooming in reveals the rest: names where there is room, icons where there is not.
@@ -179,7 +181,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     if (m.isStyleLoaded()) safe();
     m.on('styledata', safe);
     return () => { m.off('styledata', safe); };
-  }, [venues, later, dark, friendsAt, eventInfo, area]);
+  }, [venues, later, dark, friendsAt, eventInfo, area, favs]);
 
   // The open area: the city's drawn border, or the outline of its venues, or a plain circle until those have loaded.
   useEffect(() => {

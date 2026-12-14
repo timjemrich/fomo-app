@@ -29,7 +29,7 @@ export const signOut = async () => { await need().auth.signOut(); };
 export const accountExists = async () => { const r = await need().auth.getUser(); return !r.error && !!r.data.user; };
 export const myId = async () => (await need().auth.getSession()).data.session?.user.id ?? null;
 
-export interface Me { display_name: string; handle: string | null; avatar: string | null; ghost: boolean; is_public: boolean; share_live: 'close' | 'friends'; checkout_mode: 'close' | 'hours'; checkin_hours: number; notify_going?: boolean; notify_here?: boolean; notify_friends?: boolean; }
+export interface Me { display_name: string; handle: string | null; avatar: string | null; ghost: boolean; is_public: boolean; share_live: 'close' | 'friends'; checkout_mode: 'close' | 'hours'; checkin_hours: number; notify_going?: boolean; notify_here?: boolean; notify_friends?: boolean; notify_favorites?: boolean; }
 export const loadMe = async () => { const id = await myId(); return id ? check(await need().from('profiles').select('*').eq('id', id).maybeSingle()) as Me | null : null; };
 // Creating the profile needs every required field, so it is its own call; later edits change only what is passed.
 export const createMe = async (p: { display_name: string; handle: string; confirmed_adult: boolean }) => { const id = await myId(); if (id) check(await need().from('profiles').insert({ id, ...p })); };
@@ -52,10 +52,12 @@ async function allVenues(city: string): Promise<unknown[]> {
   }
   venueCache.set(city, all); return all;
 }
+// Only ordinary web addresses are ever opened from the app.
+const link = (u: string | null | undefined) => (u && /^https?:\/\//i.test(u) ? u : undefined);
 // Upcoming events in one city, soonest first.
 export async function loadEvents(city: string): Promise<EventItem[]> {
-  const rows = check(await need().from('events').select('id, venue_id, title, lineup, starts_at, ends_at, featured, category, venues!inner(name, city)').eq('venues.city', city).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)) as unknown as { id: number; venue_id: string; title: string; lineup: string[]; starts_at: string; featured: boolean; category: string | null; venues: { name: string; city: string } }[];
-  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup, day: dayOfStamp(e.starts_at, e.venues.city), time: clock(e.starts_at, e.venues.city), category: e.category ?? 'party', featured: e.featured }));
+  const rows = check(await need().from('events').select('id, venue_id, title, lineup, starts_at, ends_at, featured, category, ticket_url, source_url, venues!inner(name, city)').eq('venues.city', city).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)) as unknown as { id: number; venue_id: string; title: string; lineup: string[]; starts_at: string; featured: boolean; category: string | null; ticket_url: string | null; source_url: string | null; venues: { name: string; city: string } }[];
+  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup, day: dayOfStamp(e.starts_at, e.venues.city), time: clock(e.starts_at, e.venues.city), category: e.category ?? 'party', featured: e.featured, url: link(e.ticket_url ?? e.source_url) }));
 }
 // Venues with crowd levels for one city and day. Numbers below the minimum crowd never leave the database.
 export async function loadCity(city: string, day = today()): Promise<(Venue & { level: Level; going: number | null })[]> {
@@ -67,9 +69,9 @@ export async function loadCity(city: string, day = today()): Promise<(Venue & { 
   ]);
   const levels = new Map((check(crowd) as { venue_id: string; level: Level; going: number | null }[]).map(r => [r.venue_id, r]));
   const parties = new Map<string, Party>();
-  for (const e of check(events) as { venue_id: string; title: string; lineup: string[]; starts_at: string; ends_at: string; featured: boolean; ticket_url: string | null }[]) {
+  for (const e of check(events) as { venue_id: string; title: string; lineup: string[]; starts_at: string; ends_at: string; featured: boolean; ticket_url: string | null; source_url?: string | null }[]) {
     const t = (s: string) => clock(s, city, new Date(s).getMinutes() !== 0);
-    if (dayOfStamp(e.starts_at, city) === day && !parties.has(e.venue_id)) parties.set(e.venue_id, { title: e.title, lineup: e.lineup, time: `${t(e.starts_at)} to ${t(e.ends_at)}`, featured: e.featured, tickets: !!e.ticket_url });
+    if (dayOfStamp(e.starts_at, city) === day && !parties.has(e.venue_id)) parties.set(e.venue_id, { title: e.title, lineup: e.lineup, time: `${t(e.starts_at)} to ${t(e.ends_at)}`, featured: e.featured, tickets: !!link(e.ticket_url ?? e.source_url), url: link(e.ticket_url ?? e.source_url) });
   }
   return (venues as { id: string; name: string; type: VenueType; lat: number; lng: number; takes_tables: boolean; closing_time: string | null }[]).map(v => {
     const l = levels.get(v.id);
@@ -89,6 +91,10 @@ export const checkIn = async (venueId: string) => check(await need().rpc('check_
 // entry is true on the one report where a check-in made beforehand turns into an arrival.
 export interface Here { state: 'none' | 'waiting' | 'here'; venue_id?: string; venue?: string; entry?: boolean; wait?: number; checked_in?: boolean }
 export const herePing = async (at: { lat: number; lng: number }) => check(await need().rpc('here_ping', { p_lat: at.lat, p_lng: at.lng })) as Here;
+// My favorite spots (five at most), oldest first.
+export const myFavorites = async () => { const id = await myId(); if (!id) return []; return (check(await need().from('favorites').select('venue_id, created_at, venues(name)').eq('user_id', id).order('created_at')) as unknown as { venue_id: string; venues: { name: string } | null }[]).map(r => ({ id: r.venue_id, name: r.venues?.name ?? '' })); };
+// Add or remove one. The database refuses a sixth, and anything that is not a bar or club.
+export const setFavorite = async (venueId: string, on: boolean) => check(await need().rpc('set_favorite', { p_venue: venueId, p_on: on })) as number;
 // This phone's own key, made once per install. With it the iPhone app can report arrivals and receive notifications with FOMO closed.
 export const registerDevice = async () => check(await need().rpc('register_device')) as string;
 // Where I am counted right now, if anywhere.
@@ -139,13 +145,15 @@ export async function listFriends(day = localDay()): Promise<{ friends: Friend[]
   const fs = check(await need().from('friendships').select('*').eq('status', 'accepted')) as { requester: string; addressee: string; requester_close: boolean; addressee_close: boolean }[];
   if (!fs.length) return { friends: [], feed: [] };
   const others = fs.map(f => f.requester === id ? f.addressee : f.requester);
-  const [profiles, feed] = await Promise.all([need().from('profiles').select('id, display_name, handle, share_live, avatar').in('id', others), friendsFeed()]);
+  const [profiles, feed, favs] = await Promise.all([need().from('profiles').select('id, display_name, handle, share_live, avatar').in('id', others), friendsFeed(), need().from('favorites').select('user_id, created_at, venues(name)').in('user_id', others).order('created_at')]);
+  const spots = new Map<string, string[]>();   // each friend's favorite spots, by name
+  for (const r of (favs.data ?? []) as unknown as { user_id: string; venues: { name: string } | null }[]) if (r.venues?.name) spots.set(r.user_id, [...(spots.get(r.user_id) ?? []), r.venues.name]);
   const ps = new Map((check(profiles) as { id: string; display_name: string; handle: string | null; share_live: string; avatar: string | null }[]).map(p => [p.id, p]));
   const friends = fs.flatMap(f => {
     const other = f.requester === id ? f.addressee : f.requester; const p = ps.get(other); if (!p) return [];
     const mine = f.requester === id ? f.requester_close : f.addressee_close, theirs = f.requester === id ? f.addressee_close : f.requester_close;
     const where = feed.filter(o => o.friendId === other && (o.status === 'here' || o.day === day)); const here = where.find(o => o.status === 'here') ?? where[0];
-    return [{ id: other, name: p.display_name, initials: initials(p.display_name), handle: p.handle ?? '', avatar: p.avatar ?? undefined, close: theirs, myClose: mine, shareLive: p.share_live === 'friends', venueId: here?.venueId, status: here?.status }];
+    return [{ id: other, name: p.display_name, initials: initials(p.display_name), handle: p.handle ?? '', avatar: p.avatar ?? undefined, close: theirs, myClose: mine, shareLive: p.share_live === 'friends', venueId: here?.venueId, status: here?.status, spots: spots.get(other) }];
   });
   return { friends, feed };
 }

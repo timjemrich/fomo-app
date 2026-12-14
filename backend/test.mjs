@@ -260,6 +260,33 @@ await db.exec(`update friendships set addressee_close = true where requester = '
 out = await box('close');
 ok('adding someone as a close friend notifies them', out.length === 1 && out[0].user_id === id(8) && /User 12 added you as a close friend/.test(out[0].title), JSON.stringify(out));
 
+// 11g. Favorite spots: five at most, bars and clubs only, seen by friends, and they shape notifications.
+await admin(); await db.exec(`insert into venues (id, name, type, city, lat, lng) select 'f' || g, 'Fav ' || g, 'bar', 'tampa', 28.2 + g * 0.01, -82.3 from generate_series(1, 6) g; insert into venues (id, name, type, city, lat, lng) values ('park', 'Some Park', 'event', 'tampa', 28.4, -82.3)`);
+await as(6);
+for (let g = 1; g <= 4; g++) await db.exec(`select set_favorite('f${g}', true)`);
+ok('adding the same favorite twice counts once', (await q(`select set_favorite('f1', true) as n`))[0].n === 4);
+ok('a fifth is allowed', (await q(`select set_favorite('v1', true) as n`))[0].n === 5);
+ok('a sixth is refused', await fails(`select set_favorite('f5', true)`));
+ok('removing one makes room', (await q(`select set_favorite('f4', false) as n`))[0].n === 4 && (await q(`select set_favorite('f5', true) as n`))[0].n === 5);
+ok('an event location cannot be a favorite', await fails(`select set_favorite('park', true)`));
+ok('favorites cannot be added by hand', await fails(`insert into favorites (user_id, venue_id) values (auth.uid(), 'f6')`));
+await as(7);
+ok('a friend sees my favorites', (await q(`select * from favorites where user_id = '${id(6)}'`)).length === 5);
+await as(3);
+ok('a stranger does not', (await q(`select * from favorites where user_id = '${id(6)}'`)).length === 0);
+await admin(); await db.exec(`delete from push_outbox`);
+await as(7); await db.exec(`select check_in('v1')`); await arrive(7, 'v2'); await arrive(7, 'v1');
+out = await box('favorite');
+ok('a close friend arriving at my favorite is worded that way, once', out.length === 1 && out[0].user_id === id(6) && /is at Test Club/.test(out[0].title) && (await box('here')).filter(x => /Test Club/.test(x.title)).length === 0, JSON.stringify(out));
+await admin(); await db.exec(`delete from push_outbox; insert into events (venue_id, title, starts_at, ends_at) values ('f1', 'Rooftop Set', now() + interval '5 hours', now() + interval '9 hours'), ('f2', 'Next Week Thing', now() + interval '6 days', now() + interval '6 days 4 hours')`);
+await db.exec(`select notify_favorite_events(); select notify_favorite_events();`);
+out = await box('favorite');
+ok('an event tonight at a favorite is announced once; next week is not', out.length === 1 && out[0].user_id === id(6) && /Tonight at Fav 1/.test(out[0].title) && /Rooftop Set/.test(out[0].body), JSON.stringify(out));
+await as(6); await db.exec(`update profiles set notify_favorites = false where id = auth.uid()`);
+ok('users cannot run the daily check themselves', await fails(`select notify_favorite_events()`));
+await admin(); await db.exec(`delete from push_outbox; select notify_favorite_events();`);
+ok('switching favorites notices off stops them', (await box('favorite')).length === 0);
+
 // 12. Someone who is not signed in gets nothing.
 await db.exec(`reset role; select set_config('request.jwt.claim.sub', '', false); set role anon;`);
 ok('not signed in: cannot read venues', await fails(`select * from venues`));

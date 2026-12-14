@@ -4,9 +4,10 @@ import tampaBorder from './tampa-border.json';
 export type Level = 'Quiet' | 'Lively' | 'Busy' | 'Packed';
 export type VenueType = 'bar' | 'club' | 'afters' | 'event';
 // An upcoming event: a party at a venue, or a festival, live show or wellness event at its own location.
-export interface EventItem { id: string; venueId: string; venue: string; city: string; title: string; lineup: string[]; day: string; time: string; category: string; featured?: boolean; }
+export interface EventItem { id: string; venueId: string; venue: string; city: string; title: string; lineup: string[]; day: string; time: string; category: string; featured?: boolean; url?: string; }
 // featured = a paid placement. It is always labeled and never changes a venue's crowd level or sort position.
-export interface Party { title: string; lineup: string[]; time: string; featured?: boolean; tickets?: boolean; }
+// url = where tickets are sold (the organiser's or ticket seller's own page).
+export interface Party { title: string; lineup: string[]; time: string; featured?: boolean; tickets?: boolean; url?: string; }
 export interface Venue { id: string; name: string; type: VenueType; tonight?: Party; tables?: boolean; kind: string; miles: number; lat: number; lng: number; hereNow: number; goingTonight: number; closes: string; late?: boolean; }
 // Two levels: every friend can see your profile. Close is one-way: marking someone close lets THEM see where you are and where
 // you are going. close = they share with me (I can see them); myClose = I share with them.

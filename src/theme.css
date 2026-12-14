@@ -209,3 +209,18 @@ div.search { padding-right: 8px; }
 /* Location is required: the screen shown until it is on. */
 .gate { position: fixed; inset: 0; z-index: 55; background: var(--ground); display: flex; flex-direction: column; justify-content: center; gap: 16px; padding: 28px 24px; text-align: center; overflow-y: auto; }
 .gate-ic { width: 64px; height: 64px; border-radius: 50%; align-self: center; display: flex; align-items: center; justify-content: center; color: #26241D; background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); }
+
+/* Favorites and ticket links (Dec 13) */
+.heart { position: absolute; top: -4px; right: -6px; width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--border); background: var(--card); color: var(--muted); display: flex; align-items: center; justify-content: center; transition: transform .15s ease, color .2s ease, border-color .2s ease; }
+.heart:active { transform: scale(.9); }
+.heart.on { color: #E3B764; border-color: #E3B764; }
+.favmark { color: #E3B764; vertical-align: -1px; }
+.chip.favchip { display: inline-flex; align-items: center; gap: 7px; background: var(--card); color: var(--text); }
+.pin.fav .ic, .pin.fav.quiet .ic { background: #E3B764; color: #26241D; border: 0; }
+.pin.fav b { color: var(--text); }
+.card.evrow { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.card.evrow > .vrow { background: none; border: 0; color: inherit; }
+.tix { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 16px; border: 0; border-top: 1px solid var(--border); background: rgba(227, 183, 100, .12); color: var(--text); font-size: 14px; font-weight: 600; text-align: left; }
+.tix svg { color: #E3B764; flex-shrink: 0; }
+.tix .muted { margin-left: auto; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
+.btn.gold { background: #E3B764; border-color: #E3B764; color: #26241D; display: flex; align-items: center; justify-content: center; gap: 9px; }
