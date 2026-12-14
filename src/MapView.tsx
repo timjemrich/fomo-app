@@ -128,7 +128,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       }
       markers.current.forEach(k => k.remove());
       // A big city has thousands of venues, so a pin is only built when it is actually going to be shown.
-      const items: { v: Venue; el: HTMLElement | null; mk: maplibregl.Marker | null; ll: [number, number]; score: number; active: boolean; w: number; h: number }[] = [];
+      const items: { v: Venue; el: HTMLElement | null; mk: maplibregl.Marker | null; ll: [number, number]; score: number; active: boolean; fav: boolean; w: number; h: number }[] = [];
       const build = (v: Venue) => {
         const count = later ? v.goingTonight : v.hereNow;
         const level = levelFor(count);
@@ -149,9 +149,9 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       venues.forEach(v => {
         const count = later ? v.goingTonight : v.hereNow; const level = levelFor(count);
         // What earns a place on a crowded map: how busy it is, friends there, an event that night, then clubs.
-        const nf = (friendsAt[v.id] ?? []).length; const fav = !!favs?.has(v.id);   // my favorite spots always keep their name on the map
-        items.push({ v, el: null, mk: null, ll: [v.lng, v.lat], active: level !== 'Quiet' || nf > 0 || fav, w: Math.min(240, 62 + v.name.length * 7.4), h: nf ? 88 : 46,
-          score: (fav ? 1000 : 0) + levelStep(level) * 100 + count + nf * 60 + (v.tonight || eventInfo?.[v.id] ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) });
+        const nf = (friendsAt[v.id] ?? []).length; const fav = !!favs?.has(v.id);   // my favorite spots always stay on the map as a heart; the name follows the usual rules
+        items.push({ v, el: null, mk: null, ll: [v.lng, v.lat], active: level !== 'Quiet' || nf > 0, fav, w: Math.min(240, 62 + v.name.length * 7.4), h: nf ? 88 : 46,
+          score: levelStep(level) * 100 + count + nf * 60 + (v.tonight || eventInfo?.[v.id] ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) });
       });
       items.sort((a, b) => b.score - a.score);
       // Zoomed out, only the spots that matter most show. Zooming in reveals the rest: names where there is room, icons where there is not.
@@ -163,11 +163,11 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
         for (const it of items) {
           const p = m.project(it.ll);
           let mode = 'hide';
-          if (p.x > -30 && p.x < W + 30 && p.y > -30 && p.y < H + 30 && (it.active || quiet < cap)) {
+          if (p.x > -30 && p.x < W + 30 && p.y > -30 && p.y < H + 30 && (it.active || it.fav || quiet < cap)) {
             const full = [p.x - it.w / 2, p.y - it.h / 2, p.x + it.w / 2, p.y + it.h / 2], dot = [p.x - 17, p.y - 17, p.x + 17, p.y + 17];
             if ((it.active || z >= 13.4) && free(full)) { placed.push(full); mode = 'full'; }
-            else if (free(dot) || it.active) { placed.push(dot); mode = 'dot'; }
-            if (mode !== 'hide' && !it.active) quiet++;
+            else if (free(dot) || it.active || it.fav) { placed.push(dot); mode = 'dot'; }
+            if (mode !== 'hide' && !it.active && !it.fav) quiet++;
           }
           if (mode === 'hide') { if (it.mk) { it.mk.remove(); it.mk = null; } continue; }
           if (!it.el) it.el = build(it.v);

@@ -218,7 +218,7 @@ div.search { padding-right: 8px; }
 .chip.favchip { display: inline-flex; align-items: center; gap: 7px; background: var(--card); color: var(--text); }
 .pin.fav .ic, .pin.fav.quiet .ic { background: #E3B764; color: #26241D; border: 0; }
 .pin.fav b { color: var(--text); }
-.card.evrow { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.card.evrow { padding: 0; display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0; }   /* never squeeze rows in a long list */
 .card.evrow > .vrow { background: none; border: 0; color: inherit; }
 .tix { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 16px; border: 0; border-top: 1px solid var(--border); background: rgba(227, 183, 100, .12); color: var(--text); font-size: 14px; font-weight: 600; text-align: left; }
 .tix svg { color: #E3B764; flex-shrink: 0; }
