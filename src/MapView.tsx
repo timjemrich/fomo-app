@@ -82,7 +82,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
           const holder = document.createElement('div'); holder.className = 'fogmap'; holder.style.inset = `-${FOG_MARGIN}px`;
           m.getCanvas().insertAdjacentElement('afterend', holder);
           const f = new maplibregl.Map({ container: holder, interactive: false, attributionControl: false, fadeDuration: 0, center: m.getCenter(), zoom: m.getZoom(),
-            style: { version: 8, sources: { fog: { type: 'geojson', data: fogData([ring(city.lng, city.lat, 30)]) } }, layers: [{ id: 'fog', type: 'fill', source: 'fog', paint: { 'fill-color': '#2B2A20', 'fill-opacity': 1, 'fill-antialias': false } }] } });
+            style: { version: 8, sources: { fog: { type: 'geojson', data: fogData([ring(city.lng, city.lat, 30)]) } }, layers: [{ id: 'fog', type: 'fill', source: 'fog', paint: { 'fill-color': dark ? '#000000' : '#2B2A20', 'fill-opacity': 1, 'fill-antialias': false } }] } });
           m.on('move', () => f.jumpTo({ center: m.getCenter(), zoom: m.getZoom(), bearing: m.getBearing(), pitch: m.getPitch() }));
           m.on('resize', () => f.resize());
           fogMap.current = f;

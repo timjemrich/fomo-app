@@ -109,9 +109,13 @@ export default function App() {
   const [real, setReal] = useState<Record<string, Venue[]>>({});
   useEffect(() => { let on = true; if (!real[city.id]) fetchRealVenues(city).then(v => { if (on && v.length) setReal(r => ({ ...r, [city.id]: v })); }); return () => { on = false; }; }, [city.id]);
 
-  // Light mode only for now. The dark palette is kept in theme.css so it can be switched back on later.
-  const dark = false;
-  useEffect(() => { document.documentElement.dataset.theme = 'light'; }, []);
+  // Light or dark. The choice stays on this phone; light is the default.
+  const [dark, setDark] = useState<boolean>(() => load<string>('theme', 'light') === 'dark');
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#191813' : '#F4EFE4');
+    document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', dark ? 'dark' : 'light');
+  }, [dark]);
 
   // My own check-in and plans count toward the crowd, with or without ghost mode.
   const cityAll = useMemo<Venue[]>(() => {
@@ -630,7 +634,11 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </>);
       })()}
 
-      {sheet === 'settings' && <Sheet title="Settings" sub="Privacy, notifications and your account." onClose={close}>
+      {sheet === 'settings' && <Sheet title="Settings" sub="Appearance, privacy, notifications and your account." onClose={close}>
+          <section className="card row" style={{ justifyContent: 'space-between', gap: 12, padding: 18 }}>
+            <label htmlFor="darkmode" className="col" style={{ gap: 2 }}><span style={{ fontSize: 18, fontWeight: 600 }}>Dark mode</span><span className="muted" style={{ fontSize: 13 }}>{dark ? 'On. Easier on the eyes at night.' : 'Off. FOMO is in light mode.'}</span></label>
+            <button id="darkmode" className="switch" role="switch" aria-checked={dark} onClick={() => { tap(); setDark(d => { save('theme', d ? 'light' : 'dark'); return !d; }); }}><span aria-hidden="true" /></button>
+          </section>
           <section className="card col" style={{ overflow: 'hidden' }}>
             <button className="setting" onClick={() => setShareLive(v => { const n = v === 'close' ? 'friends' : 'close'; save('shareLive', n); patchMe({ share_live: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees where I am</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Your check-ins and the plans you make</span></span><span className="muted" style={{ fontSize: 14 }}>{ghost ? 'Nobody' : shareLive === 'close' ? 'Close friends' : 'All friends'}</span></button>
             <button className="setting" onClick={() => setProfileVis(v => { const n = v === 'friends' ? 'public' : 'friends'; save('profileVis', n); patchMe({ is_public: n === 'public' }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees my profile</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Name, photo and favorite spots</span></span><span className="muted" style={{ fontSize: 14 }}>{profileVis === 'friends' ? 'Friends' : 'Everyone'}</span></button>
