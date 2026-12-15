@@ -224,3 +224,8 @@ div.search { padding-right: 8px; }
 .tix svg { color: #E3B764; flex-shrink: 0; }
 .tix .muted { margin-left: auto; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
 .btn.gold { background: #E3B764; border-color: #E3B764; color: #26241D; display: flex; align-items: center; justify-content: center; gap: 9px; }
+
+/* Settings gear and event-first page (Dec 14) */
+.gear { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--muted); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.gear:active { transform: scale(.94); }
+.placeline .heart { top: 50%; right: 10px; margin-top: -24px; }

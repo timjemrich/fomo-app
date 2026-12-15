@@ -9,8 +9,8 @@ import { Onboard, SignIn } from './live';
 import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
 
 type Tab = 'explore' | 'plans' | 'friends' | 'you';
-type Kind = 'all' | 'bar' | 'club' | 'event' | 'fav';
-type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'invite' | 'tickets' | 'table' | 'table-sent' | 'drawing' | { friend: Friend };
+type Kind = 'all' | 'bar' | 'club' | 'event';
+type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'invite' | 'tickets' | 'table' | 'table-sent' | 'drawing' | 'settings' | { friend: Friend };
 const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive', 'avatar', 'avatarSrc', 'avatarCrop', 'seenFeed', 'seenAdds', 'laterAdds', 'locLater', 'favs', 'invite'];
 // The public address people are sent to. Inside the iPhone app the page's own address can be a local one, so it is fixed here.
 const SITE = typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[::1\])/.test(location.hostname) ? location.origin : 'https://fomo-app-black.vercel.app';
@@ -55,6 +55,7 @@ export default function App() {
   const [open, setOpen] = useState<string | null>(null);
   const [cityId, setCityId] = useState(() => { const c = load('city', 'tampa'); return CITIES.some(x => x.id === c && x.live) ? c : 'tampa'; });
   const [sheet, setSheet] = useState<SheetId>(null);
+  const [picked, setPicked] = useState<{ venue: string; event: string } | null>(null);   // the event someone tapped, shown first on its place's page
   const [hereAt, setHereAt] = useState<string | null>(null);            // venue I am checked in at
   const [plans, setPlans] = useState<Record<string, boolean>>({});      // "venueId@day" I said I am going to
   const [ghost, setGhost] = useState(() => load('ghost', false));
@@ -126,10 +127,10 @@ export default function App() {
   // On the map, the Events filter shows every place with something coming up, labelled with the date of its next event.
   const favIds = useMemo(() => new Set(favs.map(f => f.id)), [favs]);
   const eventInfo = useMemo(() => { const m: Record<string, string> = {}; const t = api.localDay(); for (const e of events) if (e.day >= t && !m[e.venueId]) m[e.venueId] = e.day === t ? 'Today' : new Date(e.day + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); return m; }, [events]);
-  const venues = useMemo<Venue[]>(() => cityAll.filter(v => kind === 'all' || (kind === 'fav' ? favIds.has(v.id) : kind === 'event' ? !!eventInfo[v.id] || !!v.tonight : kind === 'club' ? v.type === 'club' || v.type === 'afters' : v.type === kind)), [cityAll, kind, eventInfo, favIds]);
+  const venues = useMemo<Venue[]>(() => cityAll.filter(v => kind === 'all' || (kind === 'event' ? !!eventInfo[v.id] || !!v.tonight : kind === 'club' ? v.type === 'club' || v.type === 'afters' : v.type === kind)), [cityAll, kind, eventInfo]);
   const found = useMemo(() => { const t = q.trim().toLowerCase(); return t ? cityAll.filter(v => v.name.toLowerCase().includes(t)).sort((a, b) => Number(b.name.toLowerCase().startsWith(t)) - Number(a.name.toLowerCase().startsWith(t)) || a.name.localeCompare(b.name)).slice(0, 40) : []; }, [q, cityAll]);
   const offsetOf = (iso: string) => Math.round((new Date(iso + 'T00:00:00').getTime() - new Date(api.localDay() + 'T00:00:00').getTime()) / 864e5);
-  const goTo = (cityOf: string, venueId: string, iso: string) => { const o = Math.max(0, offsetOf(iso)); const dest = CITIES.find(c => c.id === cityOf); if (dest && !dest.live) { setNote(`${dest.name.split(',')[0]} is coming soon.`); return; } if (dest && cityOf !== city.id) goCity(cityOf); setDay(o); setLater(o > 0); setTab('explore'); setQ(''); setOpen(venueId); };
+  const goTo = (cityOf: string, venueId: string, iso: string, eventId?: string) => { const o = Math.max(0, offsetOf(iso)); const dest = CITIES.find(c => c.id === cityOf); if (dest && !dest.live) { setNote(`${dest.name.split(',')[0]} is coming soon.`); return; } if (dest && cityOf !== city.id) goCity(cityOf); setDay(o); setLater(o > 0); setTab('explore'); setQ(''); setPicked(eventId ? { venue: venueId, event: eventId } : null); setOpen(venueId); };
   // My calendar: everything I said I am going to, soonest first.
   const myPlans = useMemo(() => L ? planList : Object.keys(plans).filter(k => plans[k]).map(k => { const [id, o] = k.split('@'); const c = CITIES.find(x => x.venues.some(v => v.id === id)); return { venue_id: id, day: api.localDay(Number(o)), name: c?.venues.find(v => v.id === id)?.name ?? '', city: c?.id ?? '' }; }).sort((a, b) => a.day.localeCompare(b.day)), [planList, plans]);
   const MAX_ENTRIES = 30;
@@ -151,8 +152,9 @@ export default function App() {
   const spots = cityAll.filter(v => v.type !== 'event');
   const area = useMemo(() => outline(spots), [city.id, spots.length]);
   const venue = cityAll.find(v => v.id === open) ?? null;
+  useEffect(() => { if (picked && open !== picked.venue) setPicked(null); }, [open]);
   const name = (id?: string) => allVenues.find(v => v.id === id)?.name ?? '';
-  const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['event', 'Events'], ['fav', 'Favorites']] as const;
+  const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['event', 'Events']] as const;
 const MAX_FAVS = 5;
 // Opens the ticket seller's own page. Inside the iPhone app this hands off to Safari, so closing it comes straight back to FOMO.
 const openLink = (url: string) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch { location.href = url; } };
@@ -352,7 +354,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               </div>}
               {events.filter(e => evMatch(e.category, evCat)).map(e => (
                 <div key={e.id} className={'card evrow' + (e.featured ? ' featured' : '')}>
-                  <button className="vrow" onClick={() => goTo(e.city, e.venueId, e.day)}>
+                  <button className="vrow" onClick={() => goTo(e.city, e.venueId, e.day, e.id)}>
                     <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span>{e.featured && <span className="tag">Featured</span>}<span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(e.day)))} · {e.time}</span></span>
                     <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{e.title}</span>
                     <span className="muted" style={{ fontSize: 13 }}>{[e.venue, ...e.lineup].join(' · ')}</span>
@@ -371,7 +373,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
                   <span className="muted" style={{ fontSize: 13 }}>{v.name} · {v.tonight!.lineup.join(' · ')} · {v.tonight!.time}</span>
                 </button>
               ))}
-              {sorted.length === 0 && <p className="muted" style={{ fontSize: 14, padding: 16, lineHeight: 1.5 }}>{kind === 'fav' ? `No favorites yet. Open a bar or club and tap the heart. You can pick ${MAX_FAVS}.` : 'Nothing of this kind here yet.'}</p>}
+              {sorted.length === 0 && <p className="muted" style={{ fontSize: 14, padding: 16, lineHeight: 1.5 }}>Nothing of this kind here yet.</p>}
               {sorted.length > 120 && <p className="muted" style={{ fontSize: 13, padding: '0 4px' }}>Showing the top 120 of {sorted.length}. Search by name to find any spot.</p>}
               {sorted.slice(0, 120).map(v => {
                 const level = levelFor(count(v)); const fs = friendsAt(v.id);
@@ -436,7 +438,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
                     <span className="muted" style={{ fontSize: 13 }}>{e ? [p.name, ...e.lineup].join(' · ') : 'You said you are going'}</span>
                   </button>); })}
                 {dayEvents.map(e => (
-                  <button key={'e' + e.id} className="card vrow" onClick={() => goTo(e.city, e.venueId, e.day)}>
+                  <button key={'e' + e.id} className="card vrow" onClick={() => goTo(e.city, e.venueId, e.day, e.id)}>
                     <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span><span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{e.time}</span></span>
                     <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{e.title}</span>
                     <span className="muted" style={{ fontSize: 13 }}>{[e.venue, ...e.lineup].join(' · ')}</span>
@@ -526,7 +528,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
 
       {tab === 'you' && (
         <div className="screen">
-          <h1 className="h1">You</h1>
+          <div className="row" style={{ justifyContent: 'space-between' }}><h1 className="h1">You</h1><button className="gear" aria-label="Settings" onClick={() => { tap(); setSheet('settings'); }}>{Icon.gear}</button></div>
           <button className="card row" style={{ padding: 16, textAlign: 'left', width: '100%' }} onClick={() => { setDraft(me); setSheet('edit-profile'); }}>
             <Avatar initials={(me.name || 'You').slice(0, 2).toUpperCase()} src={avatar || undefined} size={56} />
             <span className="col grow" style={{ gap: 2 }}><span className="serif" style={{ fontSize: 22, fontWeight: 600 }}>{me.name || 'Add your name'}</span><span className="muted" style={{ fontSize: 14 }}>{me.handle ? '@' + me.handle : 'Choose a username'} · {friends.length} friends</span></span>
@@ -558,6 +560,77 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             </div>
             <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{ghost ? 'On. Nobody sees your name, close friends included. You still count toward the crowd.' : (shareLive === 'close' ? 'Off. The people you added as close friends see where you are and where you are going.' : 'Off. All your friends see where you are and where you are going.') + ' Everyone else only sees the crowd.'}</p>
           </section>
+        </div>
+      )}
+
+      <nav className="tabbar" aria-label="Main">
+        {([['explore', 'Explore', Icon.map], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
+          <button key={id} className="tab" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><span className="tabic">{icon}{id === 'friends' && unseen > 0 && <i aria-label={`${unseen} new`} />}</span>{label}</button>
+        ))}
+      </nav>
+
+      {venue && (() => {
+        const level = levelFor(venue.hereNow); const fs = friendsAt(venue.id); const here = hereAt === venue.id; const key = `${venue.id}@${day}`; const going = !!plans[key];
+        const ev = picked && picked.venue === venue.id ? events.find(e => e.id === picked.event) ?? null : null;
+        const sameTonight = !!ev && !!venue.tonight && venue.tonight.title === ev.title && ev.day === api.localDay(day);
+        return (<>
+          <div className="scrim" onClick={() => setOpen(null)} />
+          <div className="sheet" role="dialog" aria-label={venue.name}>
+            <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
+            {ev ? (
+              <div className="col" style={{ gap: 10 }}>
+                <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[ev.category] ?? 'Event'}</span>{ev.featured && <span className="tag">Featured</span>}<span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(ev.day)))} · {ev.time}</span></span>
+                <h1 className="serif" style={{ fontSize: 28, fontWeight: 600, letterSpacing: -0.4, lineHeight: 1.15 }}>{ev.title}</h1>
+                {ev.lineup.length > 0 && <span style={{ fontSize: 14, lineHeight: 1.5 }}>{ev.lineup.join(' · ')}</span>}
+                <div className="stat placeline" style={{ position: 'relative' }}>{venue.type !== 'event' && <button className={'heart' + (favIds.has(venue.id) ? ' on' : '')} aria-pressed={favIds.has(venue.id)} aria-label={favIds.has(venue.id) ? `Remove ${venue.name} from favorites` : `Add ${venue.name} to favorites`} onClick={() => toggleFav(venue)}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill={favIds.has(venue.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z" /></svg></button>}<span className="muted" style={{ fontSize: 12 }}>Where</span><span style={{ fontSize: 17, fontWeight: 600, paddingRight: venue.type !== 'event' ? 52 : 0 }}>{venue.name}</span><span className="muted" style={{ fontSize: 13 }}>{venue.kind} · {venue.miles} mi away{venue.closes !== 'late' && ` · Open until ${venue.closes}`}</span></div>
+                {ev.url && <button className="btn gold" onClick={() => { tap(); openLink(ev.url!); }}>{Icon.ticket}Get tickets</button>}
+                {ev.url && <span className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Opens {host(ev.url)}. Sold by the event, not by FOMO.</span>}
+              </div>
+            ) : (
+            <div className="col" style={{ gap: 6, position: 'relative' }}>{venue.type !== 'event' && <button className={'heart' + (favIds.has(venue.id) ? ' on' : '')} aria-pressed={favIds.has(venue.id)} aria-label={favIds.has(venue.id) ? `Remove ${venue.name} from favorites` : `Add ${venue.name} to favorites`} onClick={() => toggleFav(venue)}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill={favIds.has(venue.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z" /></svg></button>}<h1 className="serif" style={{ fontSize: 30, fontWeight: 600, letterSpacing: -0.4, paddingRight: venue.type !== 'event' ? 52 : 0 }}>{venue.name}</h1><p className="muted" style={{ fontSize: 14 }}>{venue.kind} · {venue.miles} mi away{venue.closes !== 'late' && ` · Open until ${venue.closes}`}</p>{venue.late && <span className="tag late">Open late</span>}</div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Right now</span><span style={{ fontSize: 20, fontWeight: 600, color: level === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{level}</span><Meter level={level} /></div>
+              <div className="stat"><span className="muted" style={{ fontSize: 12 }}>{today ? 'Later tonight' : dayShort(day)}</span><span style={{ fontSize: 20, fontWeight: 600 }}>{goingLabel(venue.goingTonight)}</span><span className="muted" style={{ fontSize: 12 }}>{venue.closes !== 'late' ? `Open until ${venue.closes}` : 'Plans made so far'}</span></div>
+            </div>
+            {(() => { const up = events.filter(e => e.venueId === venue.id && (ev ? e.id !== ev.id && !(venue.tonight && e.title === venue.tonight.title && e.day === api.localDay(day) && !sameTonight) : e.day !== api.localDay(day))).slice(0, 4); return up.length > 0 && (
+              <div className="col" style={{ gap: 8 }}>
+                <h2 className="h2">{ev ? `Also at ${venue.name}` : 'Coming up here'}</h2>
+                {up.map(e => <div key={e.id} className="card evrow" style={{ background: 'var(--card)' }}>
+                  <button className="vrow" onClick={() => goTo(e.city, e.venueId, e.day, e.id)}>
+                    <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span><span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(e.day)))} · {e.time}</span></span>
+                    <span style={{ fontSize: 16, fontWeight: 600 }}>{e.title}</span>
+                  </button>
+                  {e.url && <button className="tix" onClick={() => { tap(); openLink(e.url!); }}>{Icon.ticket}<span>Get tickets</span><span className="muted">{host(e.url)}</span></button>}
+                </div>)}
+              </div>); })()}
+            {venue.tonight && !sameTonight && <div className="stat" style={{ gap: 6 }}>
+              <span className="muted" style={{ fontSize: 12 }}>{today ? 'Tonight' : dayShort(day)} · {venue.tonight.time}</span>
+              <span className="serif" style={{ fontSize: 20, fontWeight: 600 }}>{venue.tonight.title}</span>
+              <span style={{ fontSize: 14, lineHeight: 1.5 }}>{venue.tonight.lineup.join(' · ')}</span>
+              {venue.tonight.featured && <span className="tag" style={{ marginTop: 2 }}>Featured</span>}
+              {venue.tonight.tickets && <button className="btn gold" style={{ marginTop: 8 }} onClick={() => { tap(); if (venue.tonight!.url) openLink(venue.tonight!.url); else setSheet('tickets'); }}>{Icon.ticket}Get tickets</button>}
+              {venue.tonight.url && <span className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Opens {host(venue.tonight.url)}. Sold by the event, not by FOMO.</span>}
+              {venue.tables && <button className="btn small ghost" style={{ marginTop: 2, flex: 'none' }} onClick={() => setSheet('table')}>Book a table</button>}
+            </div>}
+            {!today && !ev && <div className="stat"><span className="muted" style={{ fontSize: 13 }}>The lineup for this date has not been announced yet.</span></div>}
+            {fs.length > 0 && <div className="col" style={{ gap: 12 }}>
+              <h2 style={{ fontSize: 13, fontWeight: 600, color: 'var(--friend)' }}>Close friends here</h2>
+              {fs.map(f => <div key={f.id} className="row"><Avatar initials={f.initials} src={f.avatar} size={40} /><span className="grow" style={{ fontSize: 15, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.status === 'here' ? 'Here now' : f.goingAt ? `Going at ${f.goingAt}` : 'Going'}</span></div>)}
+            </div>}
+            <div className="col" style={{ gap: 10 }}>
+              {today && L && atVenue === venue.id && <div className="stat herecard"><span className="heredot" aria-hidden="true" /><span className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>You're here</span><span className="muted" style={{ fontSize: 13 }}>{verified && here ? 'Entry counted. You drop off the map when you leave.' : 'You drop off the map when you leave.'}</span></span></div>}
+              {today && <button className={'btn' + (here ? ' on' : '')} aria-pressed={here} onClick={() => checkIn(venue)}>{here ? (L ? (atVenue === venue.id ? 'Checked in · tap to undo' : "You're going · tap to cancel") : `You're here · ${hours === 0 ? (venue.closes !== 'late' ? `until it closes at ${venue.closes}` : 'until it closes') : `for ${hours} hours`} · tap to leave`) : L ? "Check in · I'm going" : 'Check in'}</button>}
+              {today && L && here && atVenue !== venue.id && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>{loc === 'denied' || loc === 'none' ? "Your close friends see you're going. Location is off, so FOMO cannot tell when you arrive and this check-in will not earn an entry." : "Your close friends see you're going. Once you've been here 3 minutes you show as here, and your entry counts."}</p>}
+              {today && L && here && atVenue !== venue.id && loc === 'denied' && <button className="btn ghost" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>}
+              {!(today && L) && <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>}
+              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Close friends see your name; everyone else just sees the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
+            </div>
+          </div>
+        </>);
+      })()}
+
+      {sheet === 'settings' && <Sheet title="Settings" sub="Privacy, notifications and your account." onClose={close}>
           <section className="card col" style={{ overflow: 'hidden' }}>
             <button className="setting" onClick={() => setShareLive(v => { const n = v === 'close' ? 'friends' : 'close'; save('shareLive', n); patchMe({ share_live: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees where I am</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Your check-ins and the plans you make</span></span><span className="muted" style={{ fontSize: 14 }}>{ghost ? 'Nobody' : shareLive === 'close' ? 'Close friends' : 'All friends'}</span></button>
             <button className="setting" onClick={() => setProfileVis(v => { const n = v === 'friends' ? 'public' : 'friends'; save('profileVis', n); patchMe({ is_public: n === 'public' }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees my profile</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Name, photo and favorite spots</span></span><span className="muted" style={{ fontSize: 14 }}>{profileVis === 'friends' ? 'Friends' : 'Everyone'}</span></button>
@@ -584,62 +657,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             <button className="setting" onClick={() => setSheet('location')}><span>How FOMO uses location</span></button>
             <button className="setting" style={{ color: 'var(--danger)' }} onClick={() => setSheet('delete')}><span>{L ? 'Sign out or delete account' : 'Delete account'}</span></button>
           </section>
-        </div>
-      )}
-
-      <nav className="tabbar" aria-label="Main">
-        {([['explore', 'Explore', Icon.map], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
-          <button key={id} className="tab" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><span className="tabic">{icon}{id === 'friends' && unseen > 0 && <i aria-label={`${unseen} new`} />}</span>{label}</button>
-        ))}
-      </nav>
-
-      {venue && (() => {
-        const level = levelFor(venue.hereNow); const fs = friendsAt(venue.id); const here = hereAt === venue.id; const key = `${venue.id}@${day}`; const going = !!plans[key];
-        return (<>
-          <div className="scrim" onClick={() => setOpen(null)} />
-          <div className="sheet" role="dialog" aria-label={venue.name}>
-            <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
-            <div className="col" style={{ gap: 6, position: 'relative' }}>{venue.type !== 'event' && <button className={'heart' + (favIds.has(venue.id) ? ' on' : '')} aria-pressed={favIds.has(venue.id)} aria-label={favIds.has(venue.id) ? `Remove ${venue.name} from favorites` : `Add ${venue.name} to favorites`} onClick={() => toggleFav(venue)}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill={favIds.has(venue.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z" /></svg></button>}<h1 className="serif" style={{ fontSize: 30, fontWeight: 600, letterSpacing: -0.4, paddingRight: venue.type !== 'event' ? 52 : 0 }}>{venue.name}</h1><p className="muted" style={{ fontSize: 14 }}>{venue.kind} · {venue.miles} mi away{venue.closes !== 'late' && ` · Open until ${venue.closes}`}</p>{venue.late && <span className="tag late">Open late</span>}</div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Right now</span><span style={{ fontSize: 20, fontWeight: 600, color: level === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{level}</span><Meter level={level} /></div>
-              <div className="stat"><span className="muted" style={{ fontSize: 12 }}>{today ? 'Later tonight' : dayShort(day)}</span><span style={{ fontSize: 20, fontWeight: 600 }}>{goingLabel(venue.goingTonight)}</span><span className="muted" style={{ fontSize: 12 }}>{venue.closes !== 'late' ? `Open until ${venue.closes}` : 'Plans made so far'}</span></div>
-            </div>
-            {(() => { const up = events.filter(e => e.venueId === venue.id && e.day !== api.localDay(day)).slice(0, 4); return up.length > 0 && (
-              <div className="col" style={{ gap: 8 }}>
-                <h2 className="h2">Coming up here</h2>
-                {up.map(e => <div key={e.id} className="card evrow" style={{ background: 'var(--card)' }}>
-                  <button className="vrow" onClick={() => goTo(e.city, e.venueId, e.day)}>
-                    <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span><span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(e.day)))} · {e.time}</span></span>
-                    <span style={{ fontSize: 16, fontWeight: 600 }}>{e.title}</span>
-                  </button>
-                  {e.url && <button className="tix" onClick={() => { tap(); openLink(e.url!); }}>{Icon.ticket}<span>Get tickets</span><span className="muted">{host(e.url)}</span></button>}
-                </div>)}
-              </div>); })()}
-            {venue.tonight && <div className="stat" style={{ gap: 6 }}>
-              <span className="muted" style={{ fontSize: 12 }}>{today ? 'Tonight' : dayShort(day)} · {venue.tonight.time}</span>
-              <span className="serif" style={{ fontSize: 20, fontWeight: 600 }}>{venue.tonight.title}</span>
-              <span style={{ fontSize: 14, lineHeight: 1.5 }}>{venue.tonight.lineup.join(' · ')}</span>
-              {venue.tonight.featured && <span className="tag" style={{ marginTop: 2 }}>Featured</span>}
-              {venue.tonight.tickets && <button className="btn gold" style={{ marginTop: 8 }} onClick={() => { tap(); if (venue.tonight!.url) openLink(venue.tonight!.url); else setSheet('tickets'); }}>{Icon.ticket}Get tickets</button>}
-              {venue.tonight.url && <span className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Opens {host(venue.tonight.url)}. Sold by the event, not by FOMO.</span>}
-              {venue.tables && <button className="btn small ghost" style={{ marginTop: 2, flex: 'none' }} onClick={() => setSheet('table')}>Book a table</button>}
-            </div>}
-            {!today && <div className="stat"><span className="muted" style={{ fontSize: 13 }}>The lineup for this date has not been announced yet.</span></div>}
-            {fs.length > 0 && <div className="col" style={{ gap: 12 }}>
-              <h2 style={{ fontSize: 13, fontWeight: 600, color: 'var(--friend)' }}>Close friends here</h2>
-              {fs.map(f => <div key={f.id} className="row"><Avatar initials={f.initials} src={f.avatar} size={40} /><span className="grow" style={{ fontSize: 15, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.status === 'here' ? 'Here now' : f.goingAt ? `Going at ${f.goingAt}` : 'Going'}</span></div>)}
-            </div>}
-            <div className="col" style={{ gap: 10 }}>
-              {today && L && atVenue === venue.id && <div className="stat herecard"><span className="heredot" aria-hidden="true" /><span className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>You're here</span><span className="muted" style={{ fontSize: 13 }}>{verified && here ? 'Entry counted. You drop off the map when you leave.' : 'You drop off the map when you leave.'}</span></span></div>}
-              {today && <button className={'btn' + (here ? ' on' : '')} aria-pressed={here} onClick={() => checkIn(venue)}>{here ? (L ? (atVenue === venue.id ? 'Checked in · tap to undo' : "You're going · tap to cancel") : `You're here · ${hours === 0 ? (venue.closes !== 'late' ? `until it closes at ${venue.closes}` : 'until it closes') : `for ${hours} hours`} · tap to leave`) : L ? "Check in · I'm going" : 'Check in'}</button>}
-              {today && L && here && atVenue !== venue.id && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>{loc === 'denied' || loc === 'none' ? "Your close friends see you're going. Location is off, so FOMO cannot tell when you arrive and this check-in will not earn an entry." : "Your close friends see you're going. Once you've been here 3 minutes you show as here, and your entry counts."}</p>}
-              {today && L && here && atVenue !== venue.id && loc === 'denied' && <button className="btn ghost" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>}
-              {!(today && L) && <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>}
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Close friends see your name; everyone else just sees the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
-            </div>
-          </div>
-        </>);
-      })()}
+      </Sheet>}
 
       {sheet === 'drawing' && <Sheet title={`${month} drawing`} sub="Go out, check in, and you are in the running. The first drawing opens soon." onClose={close}>
         <div className="stat" style={{ gap: 10 }}>
@@ -760,18 +778,18 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
 
       {sheet === 'report-sent' && <Sheet title="Report sent" sub="Thank you. They have been blocked and cannot see you or send you requests." onClose={close}><button className="btn" onClick={close}>Done</button></Sheet>}
 
-      {sheet === 'blocked' && <Sheet title="Blocked people" sub={blocked.length ? 'Blocked people cannot see you or send you requests.' : 'You have not blocked anyone.'} onClose={close}>
+      {sheet === 'blocked' && <Sheet title="Blocked people" sub={blocked.length ? 'Blocked people cannot see you or send you requests.' : 'You have not blocked anyone.'} onClose={() => setSheet('settings')}>
         {blocked.length > 0 && <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>
           {blocked.map(f => <div key={f.id} className="setting"><span>{f.name}</span><button className="chip" style={{ height: 40 }} onClick={() => setBlocked(x => x.filter(q => q.id !== f.id))}>Unblock</button></div>)}
         </div>}
       </Sheet>}
 
-      {sheet === 'nights' && <Sheet title="My nights" sub="Only you can see this. It stays on this phone." onClose={close}>
+      {sheet === 'nights' && <Sheet title="My nights" sub="Only you can see this. It stays on this phone." onClose={() => setSheet('settings')}>
         {nights.length === 0 ? <p className="muted" style={{ fontSize: 14 }}>Places you check in will show up here.</p> : <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>{nights.map(n => <div key={n} className="setting"><span style={{ fontSize: 15 }}>{n}</span></div>)}</div>}
         {nights.length > 0 && <button className="btn ghost" onClick={() => { setNights([]); save('nights', []); }}>Clear history</button>}
       </Sheet>}
 
-      {sheet === 'location' && <Sheet title="How FOMO uses location" onClose={close}>
+      {sheet === 'location' && <Sheet title="How FOMO uses location" onClose={() => setSheet('settings')}>
         <div className="col" style={{ gap: 14, fontSize: 15, lineHeight: 1.5 }}>
           <p><b>Only at venues.</b> Your location is used to confirm you are at the venue you check in to. Nothing is shared at home or anywhere else.</p>
           <p><b>Only while the app is open.</b> FOMO does not track you in the background. Check-ins end by themselves {hours === 0 ? 'when the venue closes' : `after ${hours} hours`}, when you check in somewhere else, or when you tap to leave.</p>
@@ -780,7 +798,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </div>
       </Sheet>}
 
-      {sheet === 'delete' && <Sheet title={L ? 'Sign out or delete' : 'Delete your account?'} sub={L ? 'Signing out keeps your account. Deleting removes your profile, friends, plans, check-ins and drawing entries for good.' : 'This removes your profile, close friends, plans and history. It cannot be undone.'} onClose={close}>
+      {sheet === 'delete' && <Sheet title={L ? 'Sign out or delete' : 'Delete your account?'} sub={L ? 'Signing out keeps your account. Deleting removes your profile, friends, plans, check-ins and drawing entries for good.' : 'This removes your profile, close friends, plans and history. It cannot be undone.'} onClose={() => setSheet('settings')}>
         {L && <button className="btn" onClick={() => deleteAccount(false)}>Sign out</button>}
         <button className="btn" style={{ background: 'var(--danger)', borderColor: 'var(--danger)', color: 'var(--surface)' }} onClick={() => deleteAccount(true)}>Delete my account</button>
         <button className="btn ghost" onClick={close}>Keep my account</button>

@@ -18,5 +18,6 @@ export const Icon = {
   ticket: <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" {...stroke} strokeWidth={1.9}><path d="M4 8.500a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1.700a1.800 1.800 0 0 0 0 3.600v1.700a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-1.700a1.800 1.800 0 0 0 0-3.600z" /><path d="M14.500 7v2M14.500 11v2M14.500 15v2" /></svg>,
   lock: <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" {...stroke} strokeWidth={2}><rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" /></svg>,
   share: <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" {...stroke} strokeWidth={2}><path d="M12 15V4M8 7.5L12 3.5l4 4M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" /></svg>,
+  gear: <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" {...stroke} strokeWidth={1.8}><circle cx="12" cy="12" r="3.2" /><path d="M19.2 13.6a7.4 7.4 0 0 0 0-3.2l2-1.5-2-3.4-2.3.9a7.4 7.4 0 0 0-2.8-1.6L13.7 2.4h-3.4l-.4 2.4a7.4 7.4 0 0 0-2.8 1.6l-2.300-.9-2 3.4 2 1.500a7.400 7.400 0 0 0 0 3.200l-2 1.500 2 3.400 2.300-.9a7.400 7.400 0 0 0 2.800 1.600l.4 2.400h3.400l.4-2.400a7.400 7.400 0 0 0 2.800-1.600l2.300.9 2-3.400-2-1.500z" /></svg>,
   chev: <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" {...stroke} strokeWidth={2}><path d="M9 6l6 6-6 6" /></svg>,
 };
