@@ -5,6 +5,7 @@ import * as api from './backend';
 import { outline } from './area';
 import { PhotoCrop, readPhoto, type Crop } from './crop';
 import * as native from './native';
+import { useSheetDrag } from './sheet';
 import { Onboard, SignIn } from './live';
 import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
 
@@ -34,9 +35,10 @@ function dayFactor(offset: number, id: string) {
 }
 
 function Sheet({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: ReactNode }) {
+  const drag = useSheetDrag(onClose);
   return (<>
     <div className="scrim" onClick={onClose} />
-    <div className="sheet" role="dialog" aria-label={title}>
+    <div className="sheet" ref={drag} role="dialog" aria-label={title}>
       <button className="handle" aria-label="Close" onClick={onClose} />
       <div className="col" style={{ gap: 6 }}><h1 className="serif" style={{ fontSize: 26, fontWeight: 600 }}>{title}</h1>{sub && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{sub}</p>}</div>
       {children}
@@ -55,6 +57,7 @@ export default function App() {
   const [open, setOpen] = useState<string | null>(null);
   const [cityId, setCityId] = useState(() => { const c = load('city', 'tampa'); return CITIES.some(x => x.id === c && x.live) ? c : 'tampa'; });
   const [sheet, setSheet] = useState<SheetId>(null);
+  const venueDrag = useSheetDrag(() => setOpen(null));
   const [picked, setPicked] = useState<{ venue: string; event: string } | null>(null);   // the event someone tapped, shown first on its place's page
   const [hereAt, setHereAt] = useState<string | null>(null);            // venue I am checked in at
   const [plans, setPlans] = useState<Record<string, boolean>>({});      // "venueId@day" I said I am going to
@@ -579,7 +582,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         const sameTonight = !!ev && !!venue.tonight && venue.tonight.title === ev.title && ev.day === api.localDay(day);
         return (<>
           <div className="scrim" onClick={() => setOpen(null)} />
-          <div className="sheet" role="dialog" aria-label={venue.name}>
+          <div className="sheet" ref={venueDrag} role="dialog" aria-label={venue.name}>
             <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
             {ev ? (
               <div className="col" style={{ gap: 10 }}>

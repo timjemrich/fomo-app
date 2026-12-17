@@ -159,7 +159,8 @@ div.search { padding-right: 8px; }
 .vrow.going { border-color: #E3B764; }
 /* A sheet scrolls when its content is taller than the screen; nothing inside it is squeezed to fit. */
 .sheet > * { flex-shrink: 0; }
-.sheet { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+.sheet { -webkit-overflow-scrolling: touch; overscroll-behavior: none; }   /* no rubber-band stretch: pulling down at the top moves the whole sheet (sheet.ts) */
+.scrim { touch-action: none; }
 
 /* Profile photos fill the avatar circle. */
 .avatar.photo { background-size: cover; background-position: center; color: transparent; }
@@ -186,8 +187,6 @@ div.search { padding-right: 8px; }
 .tag.late { margin-top: 4px; color: var(--friend); border-color: var(--friend); }
 
 /* The shade outside the open area: a picture layer above the map, blurred so the edge is one soft fade at any zoom. */
-.map .fogmap { position: absolute !important; pointer-events: none; opacity: .5; filter: blur(7px); -webkit-filter: blur(7px); }
-.map .fogmap canvas { outline: none; }
 /* "You are here": gold centre, cream ring, slow soft pulse. Only this phone shows it. */
 .medot { width: 18px; height: 18px; border-radius: 50%; background: linear-gradient(135deg, #F6D58E 0%, #EDB95A 100%); border: 3px solid #FCF9F2; box-shadow: 0 1px 6px rgba(38,36,29,.45); pointer-events: none; }
 .medot i { position: absolute; inset: -3px; border-radius: 50%; border: 2px solid rgba(237,185,90,.75); animation: mepulse 2.6s ease-out infinite; }
@@ -229,3 +228,14 @@ div.search { padding-right: 8px; }
 .gear { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface); color: var(--muted); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .gear:active { transform: scale(.94); }
 .placeline .heart { top: 50%; right: 10px; margin-top: -24px; }
+
+/* Pins fade in and out when the zoom brings them in or takes them away; a name eases open instead of popping (Dec 15) */
+.map .pinlayer { position: absolute; inset: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, transparent calc(env(safe-area-inset-top) + 150px), #000 calc(env(safe-area-inset-top) + 205px)); mask-image: linear-gradient(to bottom, transparent calc(env(safe-area-inset-top) + 150px), #000 calc(env(safe-area-inset-top) + 205px)); }
+.map .pinlayer .pin { pointer-events: auto; }
+.map .pin { opacity: 0; transition: opacity .2s ease; }
+.map .pin.in { opacity: 1; }
+.pin .txt { max-width: 240px; opacity: 1; overflow: hidden; transition: max-width .22s ease, opacity .18s ease; }
+.pin.dot .txt { display: flex; max-width: 0; opacity: 0; }
+.pin .tagline, .pin .ic { transition: padding .22s ease, width .22s ease, height .22s ease, gap .22s ease; }
+.pin.dot .tagline { gap: 0; }
+@media (prefers-reduced-motion: reduce) { .map .pin, .pin .txt, .pin .tagline, .pin .ic { transition: none; } }
