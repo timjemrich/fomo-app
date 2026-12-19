@@ -166,7 +166,7 @@ const MAX_FAVS = 5;
 // Opens the ticket seller's own page. Inside the iPhone app this hands off to Safari, so closing it comes straight back to FOMO.
 const openLink = (url: string) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch { location.href = url; } };
 const host = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'the ticket page'; } };
-  const SORTS = { busiest: 'Busiest', nearest: 'Nearest', friends: 'Friends there' } as const;
+  const SORTS = { busiest: 'Busiest', nearest: 'Closest', friends: 'Friends there' } as const;
   const close = () => setSheet(null);
   // ---- Live backend sync ----
   const miles = (v: { lat: number; lng: number }) => { const dy = (v.lat - city.lat) * 69, dx = (v.lng - city.lng) * 69 * Math.cos(city.lat * Math.PI / 180); return Math.round(Math.hypot(dx, dy) * 10) / 10; };
@@ -372,7 +372,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             </div>
           ) : view === 'list' ? (
             <div className="list">
-              <button className="sortline" onClick={() => setSort(s => s === 'busiest' ? 'nearest' : s === 'nearest' ? 'friends' : 'busiest')}>Sorted by <b>{SORTS[sort]}</b> · change</button>
+              <button className="sortline" aria-label={`Sorted by ${SORTS[sort]}. Tap to change.`} onClick={() => { tap(); setSort(s => s === 'busiest' ? 'nearest' : s === 'nearest' ? 'friends' : 'busiest'); }}>Sorted by <b className="sortpick">{SORTS[sort]}<svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M8 9l4-4 4 4M8 15l4 4 4-4" /></svg></b><span>Tap to change</span></button>
               {sorted.filter(v => v.tonight?.featured).map(v => (
                 <button key={'f' + v.id} className="card vrow featured" onClick={() => setOpen(v.id)}>
                   <span className="tag">Featured</span>
@@ -637,35 +637,41 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </>);
       })()}
 
-      {sheet === 'settings' && <Sheet title="Settings" sub="Appearance, privacy, notifications and your account." onClose={close}>
-          <section className="card row" style={{ justifyContent: 'space-between', gap: 12, padding: 18 }}>
-            <label htmlFor="darkmode" className="col" style={{ gap: 2 }}><span style={{ fontSize: 18, fontWeight: 600 }}>Dark mode</span><span className="muted" style={{ fontSize: 13 }}>{dark ? 'On. Easier on the eyes at night.' : 'Off. FOMO is in light mode.'}</span></label>
-            <button id="darkmode" className="switch" role="switch" aria-checked={dark} onClick={() => { tap(); setDark(d => { save('theme', d ? 'light' : 'dark'); return !d; }); }}><span aria-hidden="true" /></button>
+      {sheet === 'settings' && <Sheet title="Settings" sub="Location, privacy, notifications and your account." onClose={close}>
+          <h2 className="h2 sethead">Location</h2>
+          <section className="card col setgroup">
+            <div className="setting"><span className="col" style={{ gap: 2 }}><span>Notice when I arrive</span><span className="muted setsub">{!nat ? 'Shows you at a venue without opening FOMO. Available in the FOMO iPhone app.' : nat.location === 'always' ? 'On. FOMO sees you arrive and leave venues with the app closed. Nothing in between.' : 'Off. FOMO only knows you arrived while the app is open. Turn this on for the best experience.'}</span></span>
+              {!nat ? <span className="muted" style={{ fontSize: 14 }}>iPhone app</span> : nat.location === 'always' ? <span className="setok">On</span> : <button className="chip setact" onClick={async () => { tap(); if (nat.location === 'inuse' || nat.location === 'unset') { const st = await native.requestAlways(); if (st) setNat(st); if (st && st.location !== 'always') setNote('Choose "Change to Always Allow" when iOS asks, or set Location to Always in Settings.'); } else await native.openSettings(); }}>Turn on</button>}</div>
+            <button className="setting" onClick={() => setSheet('location')}><span>How FOMO uses location</span>{Icon.chev}</button>
           </section>
-          <section className="card col" style={{ overflow: 'hidden' }}>
-            <button className="setting" onClick={() => setShareLive(v => { const n = v === 'close' ? 'friends' : 'close'; save('shareLive', n); patchMe({ share_live: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees where I am</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Your check-ins and the plans you make</span></span><span className="muted" style={{ fontSize: 14 }}>{ghost ? 'Nobody' : shareLive === 'close' ? 'Close friends' : 'All friends'}</span></button>
-            <button className="setting" onClick={() => setProfileVis(v => { const n = v === 'friends' ? 'public' : 'friends'; save('profileVis', n); patchMe({ is_public: n === 'public' }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees my profile</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>Name, photo and favorite spots</span></span><span className="muted" style={{ fontSize: 14 }}>{profileVis === 'friends' ? 'Friends' : 'Everyone'}</span></button>
-            <button className="setting" onClick={() => setHours(h => { const n = h === 0 ? 2 : h === 2 ? 3 : h === 3 ? 4 : 0; save('checkout', n); patchMe(n === 0 ? { checkout_mode: 'close' } : { checkout_mode: 'hours', checkin_hours: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Check-ins end</span><span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>When you stop showing at a venue</span></span><span className="muted" style={{ fontSize: 14 }}>{hours === 0 ? 'When it closes' : `After ${hours} hours`}</span></button>
-            <button className="setting" onClick={() => setSheet('nights')}><span>My nights</span><span className="muted" style={{ fontSize: 14 }}>Private</span></button>
-            <button className="setting" onClick={() => setSheet('blocked')}><span>Blocked people</span><span className="muted" style={{ fontSize: 14 }}>{blocked.length || ''}</span></button>
+          <h2 className="h2 sethead">Privacy</h2>
+          <section className="card col setgroup">
+            <button className="setting" onClick={() => setShareLive(v => { const n = v === 'close' ? 'friends' : 'close'; save('shareLive', n); patchMe({ share_live: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees where I am</span><span className="muted" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4 }}>Your check-ins and the plans you make</span></span><span className="muted" style={{ fontSize: 14 }}>{ghost ? 'Nobody' : shareLive === 'close' ? 'Close friends' : 'All friends'}</span></button>
+            <button className="setting" onClick={() => setProfileVis(v => { const n = v === 'friends' ? 'public' : 'friends'; save('profileVis', n); patchMe({ is_public: n === 'public' }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees my profile</span><span className="muted" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4 }}>Name, photo and favorite spots</span></span><span className="muted" style={{ fontSize: 14 }}>{profileVis === 'friends' ? 'Friends' : 'Everyone'}</span></button>
+            <button className="setting" onClick={() => setHours(h => { const n = h === 0 ? 2 : h === 2 ? 3 : h === 3 ? 4 : 0; save('checkout', n); patchMe(n === 0 ? { checkout_mode: 'close' } : { checkout_mode: 'hours', checkin_hours: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Check-ins end</span><span className="muted" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4 }}>When you stop showing at a venue</span></span><span className="muted" style={{ fontSize: 14 }}>{hours === 0 ? 'When it closes' : `After ${hours} hours`}</span></button>
+            <button className="setting" onClick={() => setSheet('blocked')}><span>Blocked people</span><span className="muted" style={{ fontSize: 14 }}>{blocked.length || 'None'}</span></button>
           </section>
-          {L && <section className="card col" style={{ padding: 20, gap: 14 }}>
-            <h2 style={{ fontSize: 18, fontWeight: 600 }}>Notifications</h2>
+          {L && <>
+          <h2 className="h2 sethead">Notifications</h2>
+          <section className="card col setgroup">
+            {nat ? <div className="setting"><span className="col" style={{ gap: 2 }}><span>On this phone</span><span className="muted setsub">{nat.push === 'on' ? 'FOMO can send you the notifications below.' : nat.push === 'denied' ? 'Turned off in iPhone Settings.' : 'Allow FOMO to send notifications.'}</span></span>
+              {nat.push === 'on' ? <span className="setok">On</span> : <button className="chip setact" onClick={async () => { tap(); if (nat.push === 'denied') await native.openSettings(); else { const st = await native.enablePush(); if (st) setNat(st); } }}>{nat.push === 'denied' ? 'Open Settings' : 'Turn on'}</button>}</div>
+              : <div className="setting"><span className="col" style={{ gap: 2 }}><span>On this phone</span><span className="muted setsub">Notifications arrive in the FOMO iPhone app. In a browser, updates show while FOMO is open.</span></span><span className="muted" style={{ fontSize: 14 }}>iPhone app</span></div>}
             {([['going', 'A close friend is going out', 'When someone who shares with you checks in'], ['here', 'A close friend arrives', 'When they actually get there'], ['favorites', 'Your favorite spots', 'An event tonight, or a close friend there'], ['friends', 'Friend requests', 'Requests, and when someone adds you as a close friend']] as const).map(([k, t, d]) => (
-              <div key={k} className="row" style={{ justifyContent: 'space-between', gap: 12 }}>
-                <label htmlFor={'al-' + k} className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 500 }}>{t}</span><span className="muted" style={{ fontSize: 12 }}>{d}</span></label>
+              <div key={k} className="setting">
+                <label htmlFor={'al-' + k} className="col" style={{ gap: 2 }}><span>{t}</span><span className="muted setsub">{d}</span></label>
                 <button id={'al-' + k} className="switch" role="switch" aria-checked={alerts[k]} onClick={() => { tap(); setAlert(k); }}><span aria-hidden="true" /></button>
               </div>))}
-            {nat ? <>
-              {nat.push !== 'on' && <button className="btn small" onClick={async () => { tap(); if (nat.push === 'denied') await native.openSettings(); else { const st = await native.enablePush(); if (st) setNat(st); } }}>{nat.push === 'denied' ? 'Notifications are off · open Settings' : 'Turn on notifications on this phone'}</button>}
-              <div className="row" style={{ justifyContent: 'space-between', gap: 12, borderTop: '1px solid var(--line, rgba(38,36,29,.1))', paddingTop: 14 }}>
-                <span className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 500 }}>Notice when I arrive</span><span className="muted" style={{ fontSize: 12, lineHeight: 1.4 }}>{nat.location === 'always' ? 'On. FOMO sees you arrive and leave venues with the app closed. Nothing in between.' : 'Off. Right now FOMO only knows you arrived while the app is open.'}</span></span>
-                {nat.location !== 'always' && <button className="chip" style={{ background: 'var(--surface)', color: 'var(--text)', flexShrink: 0 }} onClick={async () => { tap(); if (nat.location === 'inuse' || nat.location === 'unset') { const st = await native.requestAlways(); if (st) setNat(st); if (st && st.location !== 'always') setNote('Choose "Change to Always Allow" when iOS asks, or set Location to Always in Settings.'); } else await native.openSettings(); }}>Turn on</button>}
-              </div>
-            </> : <p className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>Notifications arrive in the FOMO iPhone app. In a browser, updates show while FOMO is open.</p>}
-          </section>}
-          <section className="card col" style={{ overflow: 'hidden' }}>
-            <button className="setting" onClick={() => setSheet('location')}><span>How FOMO uses location</span></button>
+          </section>
+          </>}
+          <h2 className="h2 sethead">Appearance</h2>
+          <section className="card col setgroup">
+            <div className="setting"><label htmlFor="darkmode" className="col" style={{ gap: 2 }}><span>Dark mode</span><span className="muted setsub">{dark ? 'On. Easier on the eyes at night.' : 'Off. FOMO is in light mode.'}</span></label>
+              <button id="darkmode" className="switch" role="switch" aria-checked={dark} onClick={() => { tap(); setDark(d => { save('theme', d ? 'light' : 'dark'); return !d; }); }}><span aria-hidden="true" /></button></div>
+          </section>
+          <h2 className="h2 sethead">Account</h2>
+          <section className="card col setgroup">
+            <button className="setting" onClick={() => setSheet('nights')}><span className="col" style={{ gap: 2 }}><span>My nights</span><span className="muted setsub">Where you have been. Only you see this.</span></span><span className="muted" style={{ fontSize: 14 }}>Private</span></button>
             <button className="setting" style={{ color: 'var(--danger)' }} onClick={() => setSheet('delete')}><span>{L ? 'Sign out or delete account' : 'Delete account'}</span></button>
           </section>
       </Sheet>}

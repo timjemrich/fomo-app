@@ -239,3 +239,18 @@ div.search { padding-right: 8px; }
 .pin .tagline, .pin .ic { transition: padding .22s ease, width .22s ease, height .22s ease, gap .22s ease; }
 .pin.dot .tagline { gap: 0; }
 @media (prefers-reduced-motion: reduce) { .map .pin, .pin .txt, .pin .tagline, .pin .ic { transition: none; } }
+
+/* Sort control reads as tappable; Settings in uniform groups (Dec 18) */
+.sortline { display: inline-flex; align-items: center; gap: 8px; }
+.sortline .sortpick { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 10px 0 12px; border-radius: 16px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; }
+.sortline > span { font-size: 12px; }
+.sortline:active .sortpick { transform: scale(.96); }
+.sethead { margin: 6px 4px -8px; text-transform: uppercase; letter-spacing: .06em; font-size: 12px; }
+.sethead:first-of-type { margin-top: 0; }
+.setgroup { overflow: hidden; }
+.setgroup .setting { min-height: 64px; }
+.setgroup .setting > .col > span:first-child, .setgroup .setting > span:first-child { font-size: 16px; font-weight: 500; }
+.setsub { font-size: 12px; font-weight: 400; line-height: 1.4; }
+.setgroup .setting > svg { color: var(--muted); flex-shrink: 0; }
+.setok { font-size: 14px; font-weight: 600; color: var(--friend); flex-shrink: 0; }
+.chip.setact { background: var(--text); color: var(--ground); border-color: var(--text); flex-shrink: 0; }
