@@ -34,13 +34,13 @@ function dayFactor(offset: number, id: string) {
   return base * (0.75 + (h % 50) / 100);
 }
 
-function Sheet({ title, sub, onClose, children }: { title: string; sub?: string; onClose: () => void; children: ReactNode }) {
+function Sheet({ title, sub, onClose, children, action }: { title: string; sub?: string; onClose: () => void; children: ReactNode; action?: ReactNode }) {
   const drag = useSheetDrag(onClose);
   return (<>
     <div className="scrim" onClick={onClose} />
     <div className="sheet" ref={drag} role="dialog" aria-label={title}>
       <button className="handle" aria-label="Close" onClick={onClose} />
-      <div className="col" style={{ gap: 6 }}><h1 className="serif" style={{ fontSize: 26, fontWeight: 600 }}>{title}</h1>{sub && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{sub}</p>}</div>
+      <div className="col" style={{ gap: 6, position: 'relative', paddingRight: action ? 56 : 0 }}>{action}<h1 className="serif" style={{ fontSize: 26, fontWeight: 600 }}>{title}</h1>{sub && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{sub}</p>}</div>
       {children}
     </div>
   </>);
@@ -119,6 +119,7 @@ export default function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#191813' : '#F4EFE4');
     document.querySelector('meta[name="color-scheme"]')?.setAttribute('content', dark ? 'dark' : 'light');
   }, [dark]);
+  const toggleDark = () => { tap(); setDark(d => { save('theme', d ? 'light' : 'dark'); return !d; }); };
 
   // My own check-in and plans count toward the crowd, with or without ghost mode.
   const cityAll = useMemo<Venue[]>(() => {
@@ -637,7 +638,8 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </>);
       })()}
 
-      {sheet === 'settings' && <Sheet title="Settings" sub="Location, privacy, notifications and your account." onClose={close}>
+      {sheet === 'settings' && <Sheet title="Settings" sub="Location, privacy, notifications and your account." onClose={close}
+        action={<button className="gear themebtn" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} onClick={toggleDark}>{dark ? Icon.sun : Icon.moon}</button>}>
           <h2 className="h2 sethead">Location</h2>
           <section className="card col setgroup">
             <div className="setting"><span className="col" style={{ gap: 2 }}><span>Notice when I arrive</span><span className="muted setsub">{!nat ? 'Shows you at a venue without opening FOMO. Available in the FOMO iPhone app.' : nat.location === 'always' ? 'On. FOMO sees you arrive and leave venues with the app closed. Nothing in between.' : 'Off. FOMO only knows you arrived while the app is open. Turn this on for the best experience.'}</span></span>
@@ -667,7 +669,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
           <h2 className="h2 sethead">Appearance</h2>
           <section className="card col setgroup">
             <div className="setting"><label htmlFor="darkmode" className="col" style={{ gap: 2 }}><span>Dark mode</span><span className="muted setsub">{dark ? 'On. Easier on the eyes at night.' : 'Off. FOMO is in light mode.'}</span></label>
-              <button id="darkmode" className="switch" role="switch" aria-checked={dark} onClick={() => { tap(); setDark(d => { save('theme', d ? 'light' : 'dark'); return !d; }); }}><span aria-hidden="true" /></button></div>
+              <button id="darkmode" className="switch" role="switch" aria-checked={dark} onClick={toggleDark}><span aria-hidden="true" /></button></div>
           </section>
           <h2 className="h2 sethead">Account</h2>
           <section className="card col setgroup">
