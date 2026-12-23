@@ -75,6 +75,7 @@ export default function App() {
   const [err, setErr] = useState('');
   const [evCat, setEvCat] = useState('all');                             // which kind of event the Events list shows
   const [calMonth, setCalMonth] = useState(0);                          // months ahead of the current one shown on the calendar
+  const [calCat, setCalCat] = useState('all');                         // which kind of event the picked day is narrowed to
   const [calDay, setCalDay] = useState(() => api.localDay());           // the day picked on the calendar
   const [liveNights, setLiveNights] = useState(0);
   const [liveInvites, setLiveInvites] = useState(0);                    // people who joined through my link this month
@@ -417,7 +418,11 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             const iso = (n: number) => `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`;
             const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(); const today = api.localDay();
             const mine = new Set(myPlans.map(p => p.day)); const happening = new Set(events.map(e => e.day));
-            const dayPlans = myPlans.filter(p => p.day === calDay); const dayEvents = events.filter(e => e.day === calDay && !dayPlans.some(p => p.venue_id === e.venueId));
+            const dayPlans = myPlans.filter(p => p.day === calDay); const dayAll = events.filter(e => e.day === calDay && !dayPlans.some(p => p.venue_id === e.venueId));
+            // The kinds of event on this day, in a fixed order, each with how many there are. A kind with nothing on is not offered.
+            const kinds = Object.keys(CATS).map(c => [c, dayAll.filter(e => (e.category in CATS ? e.category : 'other') === c).length] as const).filter(k => k[1] > 0);
+            const cat = kinds.some(k => k[0] === calCat) ? calCat : 'all';
+            const dayEvents = cat === 'all' ? dayAll : dayAll.filter(e => (e.category in CATS ? e.category : 'other') === cat);
             return (<>
               <div className="card col" style={{ padding: '14px 12px 12px', gap: 10 }}>
                 <div className="row" style={{ justifyContent: 'space-between', padding: '0 6px' }}>
@@ -438,6 +443,10 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               </div>
               <section className="col" style={{ gap: 8 }}>
                 <h2 className="h2">{offsetOf(calDay) === 0 ? 'Today' : offsetOf(calDay) === 1 ? 'Tomorrow' : new Date(calDay + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+                {kinds.length > 1 && <div className="chips calcats" role="group" aria-label="Kind of event">
+                  <button className="chip filter" aria-pressed={cat === 'all'} onClick={() => { tap(); setCalCat('all'); }}>All<span>{dayAll.length}</span></button>
+                  {kinds.map(([c, n]) => <button key={c} className="chip filter" aria-pressed={cat === c} onClick={() => { tap(); setCalCat(c); }}>{CATS[c]}<span>{n}</span></button>)}
+                </div>}
                 {dayPlans.length === 0 && dayEvents.length === 0 && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>Nothing on this day yet. Pick a spot on the map and tap "I'm going".</p>}
                 {dayPlans.map(p => { const e = events.find(x => x.venueId === p.venue_id && x.day === calDay); return (
                   <button key={'p' + p.venue_id} className="card vrow going" onClick={() => goTo(p.city, p.venue_id, calDay)}>
@@ -810,8 +819,13 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
 
       {sheet === 'location' && <Sheet title="How FOMO uses location" onClose={() => setSheet('settings')}>
         <div className="col" style={{ gap: 14, fontSize: 15, lineHeight: 1.5 }}>
-          <p><b>Only at venues.</b> Your location is used to confirm you are at the venue you check in to. Nothing is shared at home or anywhere else.</p>
-          <p><b>Only while the app is open.</b> FOMO does not track you in the background. Check-ins end by themselves {hours === 0 ? 'when the venue closes' : `after ${hours} hours`}, when you check in somewhere else, or when you tap to leave.</p>
+          <p><b>Only at venues.</b> Your location is used to notice when you get to a bar, club or event and when you leave. Nothing is shared at home or anywhere else.</p>
+          {nat?.location === 'always'
+            ? <p><b>With the app closed, too.</b> "Notice when I arrive" is on, so your phone tells FOMO when you reach a venue and when you leave it, without you opening the app. FOMO does not follow you in between.</p>
+            : nat
+              ? <p><b>With the app closed, if you choose.</b> Right now FOMO only knows you arrived while the app is open. Turn on "Notice when I arrive" in Settings and your phone tells FOMO when you reach a venue and when you leave, without opening the app. It does not follow you in between.</p>
+              : <p><b>With the app closed, in the iPhone app.</b> In a browser FOMO only knows you arrived while it is open. The FOMO iPhone app can notice you arrive and leave a venue without being opened, if you turn on "Notice when I arrive". It does not follow you in between.</p>}
+          <p><b>You stop showing by yourself.</b> You drop off the map when you leave, {hours === 0 ? 'when the venue closes' : `after ${hours} hours`}, or when you check in somewhere else.</p>
           <p><b>Never your exact spot.</b> The people you add as close friends see the venue name. Everyone else sees a crowd level.</p>
           <p><b>Never sold.</b> Your location is not kept after a check-in ends and is never sold.</p>
         </div>

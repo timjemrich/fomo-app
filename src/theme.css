@@ -256,3 +256,9 @@ div.search { padding-right: 8px; }
 .chip.setact { background: var(--text); color: var(--ground); border-color: var(--text); flex-shrink: 0; }
 
 .themebtn { position: absolute; top: -4px; right: 0; color: var(--text); }
+
+/* Calendar: narrow a day's events by kind (Dec 23) */
+.calcats { display: flex; gap: 8px; overflow-x: auto; margin: 0 -24px; padding: 2px 24px 4px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.calcats::-webkit-scrollbar { display: none; }
+.calcats .chip.filter { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.calcats .chip.filter span { font-size: 12px; opacity: .6; font-weight: 500; }
