@@ -308,7 +308,7 @@ div.search { padding-right: 8px; }
 
 .vpic { height: 226px; margin: 2px -8px 0; border-radius: 16px; } .vpic.poster { height: auto; margin: 2px 0 0; background: none; border-radius: 0; text-align: center; } .vpic.poster img { width: auto; max-width: 100%; height: auto; max-height: 46vh; margin: 0 auto; border-radius: 12px; }
 .vtitle h1 { font-family: var(--serif); font-size: 30px; font-weight: 600; letter-spacing: -.5px; line-height: 1.1; } .vtitle p { font-size: 14px; margin-top: 6px; } .vtitle { padding-right: 0; } .ideamood { display: block; margin-bottom: 6px; }
-.venuesheet > .heart { top: 28px; right: 26px; border-color: transparent; background: rgba(252,249,242,.94); color: #26241D; z-index: 3; } .venuesheet > .heart.on { color: #D19A33; }
+.venuesheet > .heart { top: 46px; right: 26px; border-color: transparent; background: rgba(252,249,242,.94); color: #26241D; z-index: 3; } .venuesheet > .heart.on { color: #D19A33; }
 .venuesheet > .handle + .heart, .venuesheet > .vtitle + .heart { }
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
 .steps li { display: flex; gap: 14px; align-items: flex-start; font-size: 16px; line-height: 1.45; }
@@ -349,3 +349,6 @@ div.search { padding-right: 8px; }
 
 .pin.up .tagline::after { content: ''; position: absolute; left: 50%; bottom: -6px; width: 10px; height: 10px; margin-left: -5px; background: inherit; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); transform: rotate(45deg); }
 .pin.foot .tagline { display: none; } .pin.foot .who { margin: 0; } .pin.foot { z-index: 500 !important; }
+
+.part { display: flex; flex-direction: column; gap: 16px; } .part + .part { margin-top: 14px; }
+.part > h2 { font-family: var(--serif); font-size: 24px; font-weight: 600; letter-spacing: -.4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }

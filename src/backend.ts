@@ -3,6 +3,7 @@
 // the sample data in data.ts. Each function maps to a rule tested in backend/test.mjs.
 // Status: compiles, but has not been run against a live project yet.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { ticketed } from './data';
 import type { EventItem, FeedItem, Friend, Level, Party, Venue, VenueType } from './data';
 
 const url = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -56,10 +57,10 @@ async function allVenues(city: string): Promise<unknown[]> {
 const link = (u: string | null | undefined) => (u && /^https?:\/\//i.test(u) ? u : undefined);
 // Upcoming events in one city, soonest first.
 export async function loadEvents(city: string): Promise<EventItem[]> {
-  const rows = check(await need().from('events').select('id, venue_id, title, lineup, starts_at, ends_at, featured, category, ticket_url, source_url, venues!inner(name, city)').eq('venues.city', city).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)) as unknown as { id: number; venue_id: string; title: string; lineup: string[]; starts_at: string; featured: boolean; category: string | null; ticket_url: string | null; source_url: string | null; venues: { name: string; city: string } }[];
+  const rows = check(await need().from('events').select('id, venue_id, title, lineup, starts_at, ends_at, featured, category, ticket_url, source_url, image_url, venues!inner(name, city)').eq('venues.city', city).gte('ends_at', new Date().toISOString()).order('starts_at').limit(1000)) as unknown as { id: number; venue_id: string; title: string; lineup: string[]; starts_at: string; featured: boolean; category: string | null; ticket_url: string | null; source_url: string | null; image_url: string | null; venues: { name: string; city: string } }[];
   // "Time TBA" is written in the lineup when the organiser has not said; the stored hour is then only a placeholder.
   const tba = /^time tba[.:]?\s*/i;
-  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup.map(x => x.replace(tba, '')).filter(Boolean), day: dayOfStamp(e.starts_at, e.venues.city), time: e.lineup.some(x => tba.test(x)) ? 'Time TBA' : clock(e.starts_at, e.venues.city), category: e.category ?? 'party', featured: e.featured, url: link(e.ticket_url ?? e.source_url) }));
+  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup.map(x => x.replace(tba, '')).filter(Boolean), day: dayOfStamp(e.starts_at, e.venues.city), time: e.lineup.some(x => tba.test(x)) ? 'Time TBA' : clock(e.starts_at, e.venues.city), category: e.category ?? 'party', featured: e.featured, url: link(e.ticket_url ?? e.source_url), image: e.image_url ?? undefined }));
 }
 // Venues with crowd levels for one city and day. Numbers below the minimum crowd never leave the database.
 export async function loadCity(city: string, day = today()): Promise<(Venue & { level: Level; going: number | null })[]> {
@@ -73,7 +74,7 @@ export async function loadCity(city: string, day = today()): Promise<(Venue & { 
   const parties = new Map<string, Party>();
   for (const e of check(events) as { venue_id: string; title: string; lineup: string[]; starts_at: string; ends_at: string; featured: boolean; ticket_url: string | null; source_url?: string | null }[]) {
     const t = (s: string) => clock(s, city, new Date(s).getMinutes() !== 0);
-    if (dayOfStamp(e.starts_at, city) === day && !parties.has(e.venue_id)) parties.set(e.venue_id, { title: e.title, lineup: e.lineup, time: `${t(e.starts_at)} to ${t(e.ends_at)}`, featured: e.featured, tickets: !!link(e.ticket_url ?? e.source_url), url: link(e.ticket_url ?? e.source_url) });
+    if (dayOfStamp(e.starts_at, city) === day && !parties.has(e.venue_id)) parties.set(e.venue_id, { title: e.title, lineup: e.lineup, time: `${t(e.starts_at)} to ${t(e.ends_at)}`, featured: e.featured, tickets: ticketed({ url: link(e.ticket_url ?? e.source_url), title: e.title, lineup: e.lineup, category: (e as { category?: string }).category }), url: link(e.ticket_url ?? e.source_url) });
   }
   return (venues as { id: string; name: string; type: VenueType; lat: number; lng: number; takes_tables: boolean; closing_time: string | null }[]).map(v => {
     const l = levels.get(v.id);

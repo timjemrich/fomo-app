@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import { fogLayer, type FogLayer } from './fog';
 import { planPins, type PinPlan } from './pins';
-import { venuePhoto } from './photos';
+import { ownPhoto } from './photos';
 import { hillLayer, type HillLayer } from './hills';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import BASEMAPS from './basemaps.json';
@@ -62,7 +62,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   // One record per venue pin that exists on the map. Records survive data refreshes, so a pin is never rebuilt or re-faded for no reason.
-  const pins = useRef(new Map<string, { el: HTMLElement; mk: maplibregl.Marker; sig: string; on: boolean; named: boolean; bye: number; lift: number }>());
+  const pins = useRef(new Map<string, { el: HTMLElement; mk: maplibregl.Marker; sig: string; on: boolean; named: boolean; bye: number; lift: number; dx?: number; dy?: number }>());
   const plan = useRef<{ key: string; map: Map<string, PinPlan> }>({ key: '', map: new Map() });
   const fog = useRef<FogLayer | null>(null);
   const holes = useRef<Ring[]>([]);
@@ -70,26 +70,25 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
   // Names ride on top of their hills, so two that are apart on the ground can meet up there. Once the map and the hills
   // have come to rest, the busier place keeps its name, the other shrinks to its icon or steps back. Never while moving.
   const rank = useRef<{ id: string; w: number; score: number; always: boolean; friends: number }[]>([]); const resting = useRef(0);
+  const top = (r: { el: HTMLElement; lift: number; dx?: number; dy?: number }) => { const c = r.el.querySelector<HTMLElement>('.up3'); if (c) c.style.transform = r.lift || r.dx || r.dy ? `translate(${r.dx ?? 0}px, ${(r.dy ?? 0) - r.lift - (r.el.classList.contains('up') ? 12 : 0)}px)` : ''; };
   const settle = () => { window.clearTimeout(resting.current); resting.current = window.setTimeout(() => {
     const m = map.current; if (!m) return; if (m.isMoving()) { settle(); return; }
-    const placed: number[][] = [], bodies: number[][] = []; const H = m.getContainer().clientHeight, W = m.getContainer().clientWidth;
-    const foot = new Map<number[], { el: HTMLElement; x: number; y: number; w: number }[]>();
-    const top = (el: HTMLElement) => el.querySelector<HTMLElement>('.up3')!;
-    const seen = rank.current.flatMap(it => { const r = pins.current.get(it.id); if (!r || !r.on) return []; const p = m.project(r.mk.getLngLat()); return p.x < -200 || p.x > W + 200 || p.y < -200 || p.y > H + 300 ? [] : [{ it, r, p }]; });
-    for (const { r, p } of seen) if (r.lift > 14) bodies.push([p.x - 46, p.y - r.lift - 10, p.x + 46, p.y + 36]);
-    const close = m.getZoom() < 15.2;   // same point at which neighbours get hills of their own
-    for (const { it, r, p } of seen) {
-      // Next door to a summit: friends line up at the foot of its hill, everything else waits for a closer look.
-      const body = close && r.lift <= 14 ? bodies.find(q => p.x > q[0] && p.x < q[2] && p.y > q[1] && p.y < q[3]) : undefined, low = !!body && it.friends > 0;
-      if (r.el.classList.contains('foot') !== low) { r.el.classList.toggle('foot', low); if (!low) top(r.el).style.transform = r.lift ? `translateY(${-r.lift - 16}px)` : ''; }
-      if (low) { r.el.classList.remove('mini', 'under'); foot.set(body!, [...(foot.get(body!) ?? []), { el: r.el, x: p.x, y: p.y, w: 34 + (it.friends - 1) * 26 }]); continue; }
-      const y = p.y - r.lift - (r.lift ? 16 : 0), up = it.friends ? 42 : 0; const box = (named: boolean) => { const w = named ? it.w : it.friends > 1 ? 62 : 36, h = named ? 44 : 34; return [p.x - w / 2, y - (h + up) / 2, p.x + w / 2, y + (h + up) / 2]; };
+    const placed: number[][] = []; const H = m.getContainer().clientHeight, W = m.getContainer().clientWidth;
+    const far = m.getZoom() < 14;   // zoomed out, a raised area shows the names that fit and your friends; the rest wait for a closer look
+    for (const it of rank.current) {
+      const r = pins.current.get(it.id); if (!r || !r.on) continue; const p = m.project(r.mk.getLngLat()); if (p.x < -200 || p.x > W + 200 || p.y < -200 || p.y > H + 300) continue;
+      const box = (named: boolean, face = false, dx = 0, dy = 0) => { const up = it.friends && !face ? 42 : 0, w = face ? 30 + (it.friends - 1) * 26 : named ? it.w : it.friends > 1 ? 62 : 36, h = face ? 32 : named ? 44 : 34, y = p.y - r.lift - (named && r.lift > 14 ? 12 : 0) + dy; return [p.x + dx - w / 2, y - (h + up) / 2, p.x + dx + w / 2, y + (h + up) / 2]; };
       const hit = (b: number[]) => placed.some(q => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
-      let mini = false, under = false, b = box(r.named); if (hit(b)) { mini = r.named; b = box(false); under = !it.always && hit(b); }
-      if (body && !it.always) under = true;
-      r.el.classList.toggle('mini', mini); r.el.classList.toggle('under', under); r.el.style.zIndex = String(under ? 0 : 400 - placed.length); if (!under) placed.push(b);
+      let mini = false, under = false, face = false, dx = 0, dy = 0, b = box(r.named);
+      if (hit(b)) {
+        mini = r.named; b = box(false); under = !it.always && hit(b);
+        // Friends are never hidden: they step aside to the nearest free spot, as faces only.
+        if (it.friends && hit(b)) { face = true; const tries = [[0, 0], [0, 30], [34, 14], [-34, 14], [34, 44], [-34, 44], [0, 62], [68, 30], [-68, 30], [68, 60], [-68, 60]]; const ok = tries.find(q => !hit(box(false, true, q[0], q[1]))) ?? tries[10]; [dx, dy] = ok; b = box(false, true, dx, dy); }
+      }
+      if (far && r.lift > 9 && !it.always && (mini || !r.named)) under = true;
+      r.dx = dx; r.dy = dy; r.el.classList.toggle('foot', face); r.el.classList.toggle('mini', mini); r.el.classList.toggle('under', under); r.el.classList.toggle('up', r.lift > 14 && r.named && !mini && !face); top(r);
+      r.el.style.zIndex = String(under ? 0 : 400 - placed.length); if (!under) placed.push(b);
     }
-    foot.forEach((list, q) => { let x = (q[0] + q[2]) / 2 - (list.reduce((s, f) => s + f.w + 4, 0) - 4) / 2; for (const f of list) { top(f.el).style.transform = `translate(${Math.round(x + f.w / 2 - f.x)}px, ${Math.round(q[3] + 2 - f.y)}px)`; x += f.w + 4; } });
   }, 130); };
   const meMark = useRef<maplibregl.Marker | null>(null);
   const layout = useRef<() => void>(() => {});
@@ -155,7 +154,8 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     const draw = () => {
       if (m.getSource('openmaptiles') && !m.getLayer('fomo-buildings')) dress(m, dark);
       if (!m.getLayer('hills')) {
-        hills.current = hillLayer('hills', dark, lift => { pins.current.forEach((r, id) => { const y = Math.round(lift.get(id) ?? 0); if (Math.abs(y - r.lift) > 1 || (!y && r.lift)) { r.lift = y; r.el.classList.toggle('up', y > 14); settle(); const c = r.el.querySelector<HTMLElement>('.up3'); if (c) c.style.transform = y ? `translateY(${-y - 16}px)` : ''; } }); });
+        // Every pin in a raised area stands on the raised ground.
+        hills.current = hillLayer('hills', dark, () => { pins.current.forEach(r => { const p = r.mk.getLngLat(), y = Math.round(hills.current?.lift(p.lng, p.lat) ?? 0); if (Math.abs(y - r.lift) > 1 || (!y && r.lift)) { r.lift = y; top(r); settle(); } }); });
         m.addLayer(hills.current, m.getLayer('fog') ? 'fog' : undefined);
       }
       // --- Venue pins -------------------------------------------------------------------------------------------------
@@ -172,7 +172,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
         b.dataset.level = level;
         b.innerHTML = '<span class="up3"><span class="who"></span><span class="tagline"><span class="ic">' + (fav ? HEART : v.tonight || eventInfo?.[v.id] ? TYPE_ICON.event : TYPE_ICON[v.type]) + '</span><span class="txt"><b></b><small></small></span></span></span>';
         // A place with a crowd shows its own picture; a favorite keeps its heart.
-        const ph = !fav && levelStep(level) >= 3 ? venuePhoto(v) : null; const ic = b.querySelector<HTMLElement>('.ic')!; ic.classList.toggle('pic', !!ph);
+        const ph = !fav && levelStep(level) >= 3 ? ownPhoto(v) : null; const ic = b.querySelector<HTMLElement>('.ic')!; ic.classList.toggle('pic', !!ph);
         if (ph) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.onload = () => { ic.innerHTML = ''; ic.appendChild(im); }; im.onerror = () => ic.classList.remove('pic'); im.src = ph.url; im.alt = ''; }
         const kept = pins.current.get(v.id); if (kept) kept.lift = 0;
         // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.

@@ -4,7 +4,9 @@ import tampaBorder from './tampa-border.json';
 export type Level = 'Quiet' | 'Lively' | 'Busy' | 'Packed';
 export type VenueType = 'bar' | 'club' | 'afters' | 'event';
 // An upcoming event: a party at a venue, or a festival, live show or wellness event at its own location.
-export interface EventItem { id: string; venueId: string; venue: string; city: string; title: string; lineup: string[]; day: string; time: string; category: string; featured?: boolean; url?: string; }
+export interface EventItem { id: string; venueId: string; venue: string; city: string; title: string; lineup: string[]; day: string; time: string; category: string; featured?: boolean; url?: string; image?: string; }
+// "Get tickets" is for things you buy a way into: not for anything that says it is free, or a market or a walk-up gathering.
+export const ticketed = <T extends { url?: string; title: string; lineup: string[]; category?: string }>(e: T): e is T & { url: string } => !!e.url && e.category !== 'community' && !/\bfree\b|no cover/i.test(e.title + ' ' + e.lineup.join(' '));
 // featured = a paid placement. It is always labeled and never changes a venue's crowd level or sort position.
 // url = where tickets are sold (the organiser's or ticket seller's own page).
 export interface Party { title: string; lineup: string[]; time: string; featured?: boolean; tickets?: boolean; url?: string; }

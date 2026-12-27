@@ -18,7 +18,7 @@ const EVERGREEN: Idea[] = [
   { id: 'lastcall', mood: 'Date night', title: 'Two drinks at the quiet end of the bar', steps: ['Find a place the map says is Quiet.', 'Ask the bartender what they like making.', 'Leave while it is still good.'] },
 ];
 const PAIR: { scenes: Scene[]; mood: string; title: (t: string) => string; steps: (t: string, v: string, time: string) => string[] }[] = [
-  { scenes: ['live', 'cocktail', 'theater', 'comedy'], mood: 'Date night', title: t => `Dinner first, then ${t}`, steps: (t, v, time) => [`Eat somewhere near ${v}.`, `${t}${time === 'Time TBA' ? '' : `, ${time}`}.`, 'Dessert or one last drink. You decide on the walk out.'] },
+  { scenes: ['live', 'cocktail', 'theater', 'comedy', 'games'], mood: 'Date night', title: t => `Dinner first, then ${t}`, steps: (t, v, time) => [`Eat somewhere near ${v}.`, `${t}${time === 'Time TBA' ? '' : `, ${time}`}.`, 'Dessert or one last drink. You decide on the walk out.'] },
   { scenes: ['club', 'festival', 'fireworks', 'pool'], mood: 'With the crew', title: t => `Get everyone out for ${t}`, steps: (t, v, time) => ['Meet at one place first so nobody walks in alone.', `${t} at ${v}${time === 'Time TBA' ? '' : `, ${time}`}.`, 'Check in when you get there so the rest can find you.'] },
   { scenes: ['rooftop', 'boat', 'beach'], mood: 'Date night', title: t => `Golden hour, then ${t}`, steps: (t, v, time) => ['Catch the sunset by the water.', `${t} at ${v}${time === 'Time TBA' ? '' : `, ${time}`}.`, 'Take the long way home.'] },
   { scenes: ['run', 'wellness', 'community'], mood: 'Easy day', title: t => `${t}, then a long lunch`, steps: (t, v, time) => [`${t} at ${v}${time === 'Time TBA' ? '' : `, ${time}`}.`, 'Find a table outside.', 'Nap. You earned it.'] },

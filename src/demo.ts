@@ -22,7 +22,7 @@ let known: Venue[] | null = null, top = new Map<string, number>();
 function peaks(all: Venue[]) {
   if (known === all || (known && known.length === all.length && known[0]?.id === all[0]?.id)) return top;
   known = all; top = new Map(); const spots = all.filter(v => v.type !== 'event' || v.tonight);
-  const scored = spots.map(v => { let near = 0; for (const o of spots) if (Math.abs(o.lat - v.lat) < .006 && Math.abs(o.lng - v.lng) < .007) near++; const luck = (hash(v.id + v.name) % 1000) / 1000; return { v, s: Math.min(1, near / 22) * .55 + luck * .75 + (v.type === 'club' ? .3 : 0) + (v.tonight ? .3 : 0), luck }; }).sort((a, b) => b.s - a.s);
+  const scored = spots.map(v => { let near = 0; for (const o of spots) if (Math.abs(o.lat - v.lat) < .006 && Math.abs(o.lng - v.lng) < .007) near++; const luck = (hash(v.id + v.name) % 1000) / 1000; return { v, s: Math.min(1, near / 22) * .55 + luck * .75 + (v.type === 'club' ? .3 : 0) + (v.tonight ? .3 : 0) - (v.type === 'event' ? .55 : 0), luck }; }).sort((a, b) => b.s - a.s);
   scored.forEach(({ v, luck }, i) => top.set(v.id, i < 8 ? 75 + luck * 60 : i < 24 ? 34 + luck * 32 : i < 64 ? 12 + luck * 16 : luck * 7)); return top;
 }
 export function crowdAt(all: Venue[], hour: number): Venue[] {

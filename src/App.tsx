@@ -9,11 +9,11 @@ import { useSheetDrag } from './sheet';
 import { Onboard, SignIn } from './live';
 import Discover from './Discover';
 import Moment, { type MomentInfo } from './Moment';
-import { eventPhoto, venuePhoto } from './photos';
+import { credit, eventPhoto, venuePhoto } from './photos';
 import { Pic } from './Pic';
 import type { Idea } from './ideas';
 import { END, START, clockOf, crowdAt, demo, demoUnlocked, friendsAtHour, setDemo, unlockDemo } from './demo';
-import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
+import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, ticketed, type EventItem, type FeedItem, type Friend, type Venue } from './data';
 
 type Tab = 'explore' | 'discover' | 'plans' | 'friends' | 'you';
 type Kind = 'all' | 'bar' | 'club' | 'event';
@@ -307,7 +307,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
   useEffect(() => { if (pos) report(); }, [!!pos]);
   const locate = () => { tap(); if (pos) setFocus(f => ({ ...pos, n: (f?.n ?? 0) + 1 })); else { setNote(loc === 'denied' ? 'Location is off for FOMO. Turn it on in your settings.' : 'Finding you…'); startLocation(); } };
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 6000); return () => clearTimeout(t); }, [note]);
-  const nightPhoto = (v: Venue) => { const e = events.find(x => x.id === picked?.event) ?? events.find(x => x.venueId === v.id && x.day === api.localDay()); return (e && e.venueId === v.id ? eventPhoto(e) : null) ?? venuePhoto(v); };
+  const nightPhoto = (v: Venue) => { const e = events.find(x => x.id === picked?.event) ?? events.find(x => x.venueId === v.id && x.day === api.localDay()); return e && e.venueId === v.id ? eventPhoto(e) : venuePhoto(v); };
   const checkIn = (v: Venue) => {
     tap();
     if (L) {
@@ -408,7 +408,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
                     <span className="serif" style={{ fontSize: 18, fontWeight: 600 }}>{e.title}</span>
                     <span className="muted" style={{ fontSize: 13 }}>{[e.venue, ...e.lineup].join(' · ')}</span>
                   </button>
-                  {e.url && <button className="tix" onClick={() => { tap(); openLink(e.url!); }}>{Icon.ticket}<span>Get tickets</span><span className="muted">{host(e.url)}</span></button>}
+                  {ticketed(e) && <button className="tix" onClick={() => { tap(); openLink(e.url!); }}>{Icon.ticket}<span>Get tickets</span><span className="muted">{host(e.url)}</span></button>}
                 </div>
               ))}
             </div>
@@ -648,8 +648,8 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
                 <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[ev.category] ?? 'Event'}</span>{ev.featured && <span className="tag">Featured</span>}</span>
                 {ev.lineup.length > 0 && <span style={{ fontSize: 14, lineHeight: 1.5 }}>{ev.lineup.join(' · ')}</span>}
                 <div className="stat placeline" style={{ position: 'relative' }}>{venue.type !== 'event' && <button className={'heart' + (favIds.has(venue.id) ? ' on' : '')} aria-pressed={favIds.has(venue.id)} aria-label={favIds.has(venue.id) ? `Remove ${venue.name} from favorites` : `Add ${venue.name} to favorites`} onClick={() => toggleFav(venue)}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill={favIds.has(venue.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z" /></svg></button>}<span className="muted" style={{ fontSize: 12 }}>Where</span><span style={{ fontSize: 17, fontWeight: 600, paddingRight: venue.type !== 'event' ? 52 : 0 }}>{venue.name}</span><span className="muted" style={{ fontSize: 13 }}>{venue.kind} · {venue.miles} mi away{venue.closes !== 'late' && ` · Open until ${venue.closes}`}</span></div>
-                {ev.url && <button className="btn gold" onClick={() => { tap(); openLink(ev.url!); }}>{Icon.ticket}Get tickets</button>}
-                {ev.url && <span className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Opens {host(ev.url)}. Sold by the event, not by FOMO.</span>}
+                {ticketed(ev) && <button className="btn gold" onClick={() => { tap(); openLink(ev.url!); }}>{Icon.ticket}Get tickets</button>}
+                {ticketed(ev) && <span className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Opens {host(ev.url)}. Sold by the event, not by FOMO.</span>}
               </div>
             ) : (
             <>{venue.type !== 'event' && <button className={'heart' + (favIds.has(venue.id) ? ' on' : '')} aria-pressed={favIds.has(venue.id)} aria-label={favIds.has(venue.id) ? `Remove ${venue.name} from favorites` : `Add ${venue.name} to favorites`} onClick={() => toggleFav(venue)}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill={favIds.has(venue.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z" /></svg></button>}{venue.late && <span className="tag late">Open late</span>}</>
@@ -666,7 +666,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
                     <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[e.category] ?? 'Event'}</span><span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(e.day)))} · {e.time}</span></span>
                     <span style={{ fontSize: 16, fontWeight: 600 }}>{e.title}</span>
                   </button>
-                  {e.url && <button className="tix" onClick={() => { tap(); openLink(e.url!); }}>{Icon.ticket}<span>Get tickets</span><span className="muted">{host(e.url)}</span></button>}
+                  {ticketed(e) && <button className="tix" onClick={() => { tap(); openLink(e.url!); }}>{Icon.ticket}<span>Get tickets</span><span className="muted">{host(e.url)}</span></button>}
                 </div>)}
               </div>); })()}
             {venue.tonight && !sameTonight && <div className="stat" style={{ gap: 6 }}>
@@ -675,7 +675,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               <span style={{ fontSize: 14, lineHeight: 1.5 }}>{venue.tonight.lineup.join(' · ')}</span>
               {venue.tonight.featured && <span className="tag" style={{ marginTop: 2 }}>Featured</span>}
               {venue.tonight.tickets && <button className="btn gold" style={{ marginTop: 8 }} onClick={() => { tap(); if (venue.tonight!.url) openLink(venue.tonight!.url); else setSheet('tickets'); }}>{Icon.ticket}Get tickets</button>}
-              {venue.tonight.url && <span className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Opens {host(venue.tonight.url)}. Sold by the event, not by FOMO.</span>}
+              {venue.tonight.tickets && venue.tonight.url && <span className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Opens {host(venue.tonight.url)}. Sold by the event, not by FOMO.</span>}
               {venue.tables && <button className="btn small ghost" style={{ marginTop: 2, flex: 'none' }} onClick={() => setSheet('table')}>Book a table</button>}
             </div>}
             {!today && !ev && <div className="stat"><span className="muted" style={{ fontSize: 13 }}>The lineup for this date has not been announced yet.</span></div>}
@@ -691,7 +691,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               {!(today && L) && <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>}
               {tab !== 'explore' && <button className="btn ghost" onClick={() => { tap(); peeked.current = false; setFocus(f => ({ lat: venue.lat, lng: venue.lng, n: (f?.n ?? 0) + 1 })); setView('map'); setTab('explore'); setOpen(null); }}>See it on the map</button>}
               <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Close friends see your name; everyone else just sees the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
-              {(() => { const ph = ev ? eventPhoto(ev) : venuePhoto(venue); return ph && <p className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Picture from {ph.from}</p>; })()}
+              {(() => { const ph = ev ? eventPhoto(ev) : venuePhoto(venue); return <p className="muted" style={{ fontSize: 12, textAlign: 'center' }}>{credit(ph)}</p>; })()}
             </div>
           </div>
         </>);
