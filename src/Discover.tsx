@@ -1,12 +1,13 @@
-// Discover: a page to scroll when you do not know what you want yet. Real events day by day, with ideas mixed in.
+// Discover: one page per day. Pick the day at the top (or swipe sideways) and see everything on, with ideas mixed in.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './ui';
 import type { EventItem } from './data';
 import { evergreen, ideaFrom, type Idea } from './ideas';
-import { framing, sceneFor, sceneUrl, type Scene } from './scenes';
+import { hash } from './scenes';
+import { eventPhoto } from './photos';
+import { Pic } from './Pic';
 
-type Tile = { kind: 'event'; id: string; e: EventItem; times: string; scene: Scene; size: Size } | { kind: 'idea'; id: string; i: Idea; size: Size };
-type Size = 'wide' | 'tall' | 'half';
+type Tile = { kind: 'event'; id: string; e: EventItem; times: string } | { kind: 'idea'; id: string; i: Idea };
 const stem = (t: string) => t.toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 // The same show listed twice, or at three times the same day, is one tile.
 export function tidy(list: EventItem[]): { e: EventItem; times: string }[] {
@@ -17,88 +18,79 @@ export function tidy(list: EventItem[]): { e: EventItem; times: string }[] {
     if (!same.times.includes(e.time)) same.times.push(e.time);
     if (!same.e.url && e.url) same.e = { ...same.e, url: e.url };
   }
-  return out.map(o => { const t = o.times.filter(x => x !== 'Time TBA'); return { e: o.e, times: t.length > 1 ? t.map(x => x.replace(':00', '')).join(' · ') : t[0] ?? 'Time TBA' }; });
+  return out.map(o => { const t = o.times.filter(x => x !== 'Time TBA'); return { e: o.e, times: t.length > 1 ? t.map(x => x.replace(':00', '')).join(', ') : t[0]?.replace(':00', '') ?? 'Time TBA' }; });
 }
-const headline = (iso: string, today: string) => { const n = Math.round((+new Date(iso + 'T00:00') - +new Date(today + 'T00:00')) / 864e5); const d = new Date(iso + 'T00:00'); return { short: n <= 0 ? 'Tonight' : n === 1 ? 'Tomorrow' : `${d.toLocaleDateString('en-US', { weekday: 'short' })} ${d.getDate()}`, big: n <= 0 ? 'Tonight' : n === 1 ? 'Tomorrow' : /-12-31$/.test(iso) ? "New Year's Eve" : d.toLocaleDateString('en-US', { weekday: 'long' }), sub: d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) }; };
+const names = (iso: string, today: string) => { const n = Math.round((+new Date(iso + 'T00:00') - +new Date(today + 'T00:00')) / 864e5); const d = new Date(iso + 'T00:00'); return { big: n <= 0 ? 'Tonight' : n === 1 ? 'Tomorrow' : /-12-31$/.test(iso) ? "New Year's Eve" : /-01-01$/.test(iso) ? "New Year's Day" : d.toLocaleDateString('en-US', { weekday: 'long' }), date: d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }), wd: d.toLocaleDateString('en-US', { weekday: 'short' }), num: d.getDate() }; };
+const DAYS = 21;
+let kept = { day: '', top: 0 };   // the day and spot I was on, so coming back lands there
 
-let kept = 0;   // where I was on the page, so coming back lands in the same spot
-export default function Discover({ events, today, city, onEvent, onIdea, openLink, ready }: { events: EventItem[]; today: string; city: string; onEvent: (e: EventItem) => void; onIdea: (i: Idea) => void; openLink: (u: string) => void; ready: boolean }) {
+export default function Discover({ events, today, onEvent, onIdea, openLink, ready }: { events: EventItem[]; today: string; onEvent: (e: EventItem) => void; onIdea: (i: Idea) => void; openLink: (u: string) => void; ready: boolean }) {
   const box = useRef<HTMLDivElement>(null), bar = useRef<HTMLDivElement>(null);
-  const [on, setOn] = useState(''); const jumping = useRef(0);
+  const days = useMemo(() => Array.from({ length: DAYS }, (_, i) => { const d = new Date(today + 'T12:00'); d.setDate(d.getDate() + i); return d.toLocaleDateString('en-CA'); }), [today]);
+  const [day, setDay] = useState(() => days.includes(kept.day) ? kept.day : today);
+  const [dir, setDir] = useState(0);
   const [roll, setRoll] = useState<{ tile: Tile; done: boolean } | null>(null); const timer = useRef(0);
-  const days = useMemo(() => {
-    const by = new Map<string, EventItem[]>(); by.set(today, []);
-    for (const e of events) { const d = e.day < today ? today : e.day; by.set(d, [...(by.get(d) ?? []), e]); }
-    const spare = evergreen(today); let n = 0;
-    return [...by.keys()].sort().slice(0, 21).map(day => {
-      const list = tidy(by.get(day)!);
-      // Places that paid come with a label, never ahead of the rest: order is start time only.
-      const tiles: Tile[] = []; let last: Scene | '' = '';
-      const ideas = [spare[n++ % spare.length], ideaFrom(list.map(x => x.e), day), ...(list.length < 6 ? [] : [spare[n++ % spare.length]])].filter((x): x is Idea => !!x);
-      list.forEach((x, k) => {
-        let scene = sceneFor(x.e); if (scene === last) scene = scene === 'club' ? 'festival' : scene === 'live' ? 'cocktail' : scene === 'fireworks' ? 'club' : scene === 'cocktail' ? 'live' : scene; last = scene;
-        tiles.push({ kind: 'event', id: 'e' + x.e.id, e: x.e, times: x.times, scene, size: 'half' });
-        if ((k === 1 || (k > 1 && (k - 1) % 5 === 0)) && ideas.length) { const i = ideas.shift()!; tiles.push({ kind: 'idea', id: 'i' + day + i.id, i, size: 'half' }); }
-      });
-      ideas.slice(0, list.length < 6 ? 2 : 0).forEach(i => tiles.push({ kind: 'idea', id: 'i' + day + i.id, i, size: 'half' }));
-      // Rhythm: one big, two side by side, two side by side, repeat. An odd one out at the end goes wide, so there is never a hole.
-      let k = 0; while (k < tiles.length) { const wide = tiles.length - k === 1 || (tiles.length - k !== 2 && (k === 0 || k % 5 === 0)); if (wide) { tiles[k].size = 'wide'; k++; } else { tiles[k].size = tiles[k + 1].size = k % 4 < 2 ? 'tall' : 'half'; k += 2; } }
-      return { day, tiles, count: list.length, ...headline(day, today) };
-    });
-  }, [events, today]);
-  const more = useMemo(() => evergreen(today).slice(0, 10), [today]);
+  const has = useMemo(() => new Set(events.map(e => e.day < today ? today : e.day)), [events, today]);
+  const at = days.indexOf(day);
+  const go = (d: string) => { if (d === day) { box.current?.scrollTo({ top: 0, behavior: 'smooth' }); return; } setDir(days.indexOf(d) > at ? 1 : -1); kept = { day: d, top: 0 }; setDay(d); box.current?.scrollTo(0, 0); };
+  const page = useMemo(() => {
+    const list = tidy(events.filter(e => (e.day < today ? today : e.day) === day));
+    // Paid places are labeled and never moved up: order is start time only. The lead is the evening's first event with a wide picture.
+    const wide = (x: { e: EventItem }) => { const p = eventPhoto(x.e); return !!p && p.ratio > 1.25; }, night = (x: { e: EventItem }) => /^([5-9]|1[01]):\d\d PM/.test(x.e.time);
+    const lead = list.find(x => night(x) && wide(x)) ?? list.find(wide);
+    const ev = (x: { e: EventItem; times: string }): Tile => ({ kind: 'event', id: 'e' + x.e.id, e: x.e, times: x.times });
+    const rest: Tile[] = list.filter(x => x !== lead).map(ev);
+    const spare = evergreen(day), k = hash(day) % spare.length; const mine = ideaFrom(list.map(x => x.e), day);
+    const ideas = [spare[k], ...(mine ? [mine] : []), spare[(k + 4) % spare.length], ...(list.length === 0 ? [spare[(k + 7) % spare.length]] : []), ...(list.length === 0 ? [spare[(k + 2) % spare.length]] : [])];
+    ideas.forEach((i, n) => rest.splice(Math.min(rest.length, 1 + n * 4), 0, { kind: 'idea', id: 'i' + i.id, i }));
+    // Two columns, each tile going to the shorter one, so the page stays even however tall the posters are.
+    const cols: [Tile[], Tile[]] = [[], []]; const h = [0, 0];
+    for (const t of rest) { const p = t.kind === 'event' ? eventPhoto(t.e) : null; const c = h[0] <= h[1] ? 0 : 1; cols[c].push(t); h[c] += (p ? 1 / shape(p.ratio) + .42 : t.kind === 'idea' ? .8 : 1.05); }
+    return { list, lead: lead ? ev(lead) : null, cols, all: [...(lead ? [ev(lead)] : []), ...rest] };
+  }, [events, day, today]);
 
-  useEffect(() => { if (!on && days[0]) setOn(days[0].day); }, [days]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-  useEffect(() => { if (box.current && kept) box.current.scrollTop = kept; }, [days.length > 1]);
-  const scrolled = () => {
-    if (box.current) kept = box.current.scrollTop;
-    if (Date.now() < jumping.current || !box.current) return; const top = box.current.scrollTop + 190; let cur = days[0]?.day ?? '';
-    box.current.querySelectorAll<HTMLElement>('[data-day]').forEach(s => { if (s.offsetTop <= top) cur = s.dataset.day!; }); if (cur !== on) setOn(cur);
-  };
-  useEffect(() => { const b = bar.current?.querySelector<HTMLElement>('[aria-pressed="true"]'); if (b && bar.current) bar.current.scrollTo({ left: b.offsetLeft - 24, behavior: 'smooth' }); }, [on]);
-  const jump = (d: string) => { const s = box.current?.querySelector<HTMLElement>(`[data-day="${d}"]`); if (!s) return; setOn(d); jumping.current = Date.now() + 900; box.current!.scrollTo({ top: s.offsetTop - (bar.current?.offsetHeight ?? 60) - 4 - (parseFloat(getComputedStyle(bar.current!).top) || 0), behavior: 'smooth' }); };
-  // "Pick for me": flicks through what is on in the next few days and lands on one.
+  useEffect(() => { if (box.current && kept.day === day && kept.top) box.current.scrollTop = kept.top; return () => window.clearTimeout(timer.current); }, []);
+  useEffect(() => { const b = bar.current?.querySelector<HTMLElement>('[aria-pressed="true"]'); if (b && bar.current) bar.current.scrollTo({ left: b.offsetLeft - 78, behavior: 'smooth' }); }, [day]);
+  // Swipe sideways for the next or previous day.
+  const t0 = useRef<{ x: number; y: number } | null>(null);
+  const swipe = { onTouchStart: (e: React.TouchEvent) => { t0.current = bar.current?.contains(e.target as Node) ? null : { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, onTouchEnd: (e: React.TouchEvent) => { const s = t0.current; t0.current = null; if (!s || roll) return; const dx = e.changedTouches[0].clientX - s.x, dy = e.changedTouches[0].clientY - s.y; if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 2) { const d = days[at + (dx < 0 ? 1 : -1)]; if (d) go(d); } } };
+  // "Pick for me": flicks through the day and lands on one thing.
   const spin = () => {
-    const pool = days.slice(0, 4).flatMap(d => d.tiles); if (!pool.length) return; window.clearTimeout(timer.current);
+    const pool = page.all; if (!pool.length) return; window.clearTimeout(timer.current);
     let i = 0, prev = -1; const step = () => { let r = Math.floor(Math.random() * pool.length); if (r === prev && pool.length > 1) r = (r + 1) % pool.length; prev = r; const done = i >= 13; setRoll({ tile: pool[r], done }); try { navigator.vibrate?.(done ? 30 : 5); } catch { /* no haptics */ } if (!done) { i++; timer.current = window.setTimeout(step, 60 + i * i * 1.5); } }; step();
   };
   const open = (t: Tile) => t.kind === 'event' ? onEvent(t.e) : onIdea(t.i);
-  const face = (t: Tile) => t.kind === 'event' ? { scene: t.scene, tag: '', title: t.e.title.replace(/\s*\((early|late|noon|\d+ ?[ap]m)[^)]*\)\s*$/i, ''), sub: `${t.e.venue} · ${t.times}` } : { scene: t.i.scene, tag: t.i.mood, title: t.i.title, sub: '' };
-  const card = (t: Tile) => { const f = face(t); return (
-    <div key={t.id} className={`tile ${t.size}${t.kind === 'idea' ? ' idea' : ''}`}>
-      <button className="tilebtn" onClick={() => open(t)} aria-label={`${f.tag ? f.tag + ': ' : ''}${f.title}${f.sub ? ', ' + f.sub : ''}`}>
-        <span className="tilepic"><img src={sceneUrl(f.scene)} alt="" loading="lazy" decoding="async" style={framing(t.id)} /></span>
-        <span className="tiletext">{f.tag && <span className="mood">{f.tag}</span>}{t.kind === 'event' && t.e.featured && <span className="mood">Featured</span>}<b>{f.title}</b>{f.sub && <small>{f.sub}</small>}</span>
+  const title = (e: EventItem) => e.title.replace(/\s*\((early|late|noon|\d+ ?[ap]m)[^)]*\)\s*$/i, '');
+  const card = (t: Tile, lead = false, big = false) => {
+    if (t.kind === 'idea') return <button key={t.id} className={'dcard idea' + (big ? ' big' : '')} onClick={() => open(t)}><small>{t.i.mood}</small><b>{t.i.title}</b></button>;
+    const p = eventPhoto(t.e), say = <><b>{title(t.e)}</b><span>{t.e.venue}</span><span>{t.times}{t.e.featured ? ' · Featured' : ''}</span></>;
+    return <div key={t.id} className={'dcard ev' + (lead ? ' lead' : '') + (big ? ' big' : '')}>
+      <button className="dbtn" onClick={() => open(t)}>
+        <Pic p={p} eager={lead || big} ratio={p ? (lead ? Math.min(1.6, p.ratio) : big ? Math.max(.8, shape(p.ratio)) : shape(p.ratio)) : undefined}><span className={'nopic k' + (hash(t.e.title) % 3)}><b>{title(t.e)}</b></span></Pic>
+        <span className="dsay">{say}</span>
       </button>
-      {t.kind === 'event' && t.e.url && t.size === 'wide' && <button className="tiletix" onClick={() => openLink(t.e.url!)}>{Icon.ticket}Get tickets</button>}
-    </div>); };
-  const r = roll && face(roll.tile);
+      {lead && t.e.url && <button className="dtix" onClick={() => openLink(t.e.url!)}>{Icon.ticket}Get tickets</button>}
+    </div>;
+  };
+  const n = names(day, today), next = days[at + 1];
   return (
-    <div className="screen discover" ref={box} onScroll={scrolled}>
-      <div className="row" style={{ justifyContent: 'space-between', padding: '0 16px' }}>
-        <div className="col" style={{ gap: 2 }}><h1 className="h1">Discover</h1><span className="muted" style={{ fontSize: 14 }}>What's good in {city}</span></div>
-        <button className="pickme" onClick={spin}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="4.500" transform="rotate(-10 12 12)" /><g fill="currentColor" stroke="none"><circle cx="8.800" cy="9.700" r="1.400" /><circle cx="12" cy="12" r="1.400" /><circle cx="15.200" cy="14.300" r="1.400" /></g></svg>Pick for me</button>
+    <div className="screen discover" ref={box} onScroll={() => { if (box.current) kept = { day, top: box.current.scrollTop }; }} {...swipe}>
+      <div className="daybar" ref={bar}>{days.map(d => { const x = names(d, today); return <button key={d} aria-pressed={d === day} aria-label={`${x.big}, ${x.date}`} className={has.has(d) ? 'has' : ''} onClick={() => go(d)}><small>{x.wd}</small><b>{x.num}</b></button>; })}</div>
+      <div key={day} className={'daypage' + (dir > 0 ? ' fwd' : dir < 0 ? ' back' : '')}>
+        <header className="dayhead"><div><h1>{n.big}</h1><p className="muted">{n.date}{page.list.length > 0 && ` · ${page.list.length} ${page.list.length === 1 ? 'thing' : 'things'} on`}</p></div>
+          {page.all.length > 1 && <button className="pickme" onClick={spin}>Pick for me</button>}</header>
+        {page.list.length === 0 && ready && <p className="muted" style={{ fontSize: 15, lineHeight: 1.5 }}>Nothing listed for this day yet. A few ways to make your own plan:</p>}
+        {page.lead && card(page.lead, true)}
+        <div className="cols">{page.cols.map((c, k) => <div key={k}>{c.map(t => card(t))}</div>)}</div>
+        {next && <button className="nextday" onClick={() => go(next)}><span className="muted">Next</span><b>{names(next, today).big}</b>{Icon.chev}</button>}
       </div>
-      <div className="daybar" ref={bar}>{days.map(d => <button key={d.day} className="chip filter" aria-pressed={on === d.day} onClick={() => jump(d.day)}>{d.short}</button>)}</div>
-      {days.map(d => (
-        <section key={d.day} data-day={d.day} className="dayset">
-          <div className="dayhead"><h2>{d.big}</h2><span className="muted">{d.sub}{d.count > 0 && ` · ${d.count} ${d.count === 1 ? 'thing' : 'things'} on`}</span></div>
-          {d.count === 0 && ready && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5, padding: '0 6px 12px' }}>Nothing on the calendar yet. A good excuse to make your own plan.</p>}
-          <div className="tiles">{d.tiles.map(card)}</div>
-        </section>))}
-      <section className="dayset">
-        <div className="dayhead"><h2>Any night</h2><span className="muted">For when nothing is planned</span></div>
-        <div className="tiles">{more.map((i, k) => card({ kind: 'idea', id: 'x' + i.id, i, size: k === 0 || k === 5 ? 'wide' : 'tall' }))}</div>
-      </section>
-      {roll && r && <div className="rollwrap" role="dialog" aria-label="Pick for me">
+      {roll && <div className="rollwrap" role="dialog" aria-label="Pick for me">
         <button className="scrim" aria-label="Close" style={{ border: 0, width: '100%' }} onClick={() => { window.clearTimeout(timer.current); setRoll(null); }} />
-        <div className={'rollcard' + (roll.done ? ' done' : '')}>
-          <span className="tilepic"><img src={sceneUrl(r.scene)} alt="" style={framing(roll.tile.id)} /></span>
-          <span className="tiletext" aria-live={roll.done ? 'polite' : 'off'}>{r.tag && <span className="mood">{r.tag}</span>}<b>{r.title}</b>{r.sub && <small>{r.sub}{roll.tile.kind === 'event' ? ` · ${headline(roll.tile.e.day, today).short}` : ''}</small>}</span>
-        </div>
+        <div className={'rollcard' + (roll.done ? ' done' : '')} aria-live={roll.done ? 'polite' : 'off'}>{card(roll.tile, false, true)}</div>
         <div className="rollbtns" style={{ visibility: roll.done ? 'visible' : 'hidden' }}><button className="btn gold" onClick={() => { const t = roll.tile; setRoll(null); open(t); }}>Let's do it</button><button className="btn ghost" onClick={spin}>Pick again</button></div>
       </div>}
     </div>
   );
 }
+// Posters keep their shape; only extreme ones are trimmed.
+function shape(r: number) { return Math.min(1.5, Math.max(.7, r)); }

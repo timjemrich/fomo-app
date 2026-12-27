@@ -1,8 +1,9 @@
 // The two moments worth feeling: you said you are going, and you made it.
 import { useEffect, useRef } from 'react';
 import { SAMPLE_QR } from './qr';
-import { sceneUrl, type Scene } from './scenes';
-export interface MomentInfo { stage: 'going' | 'in'; venue: string; kind: string; scene: Scene; perk?: string }   // perk: only in the demo, until a real venue offers one
+import type { Photo } from './photos';
+import { Pic } from './Pic';
+export interface MomentInfo { stage: 'going' | 'in'; venue: string; kind: string; photo: Photo | null; perk?: string }   // perk: only in the demo, until a real venue offers one
 
 export default function Moment({ m, entries, quiet, onClose, onArrive, onShare }: { m: MomentInfo; entries: number; quiet: boolean; onClose: () => void; onArrive?: () => void; onShare: () => void }) {
   const fx = useRef<HTMLCanvasElement>(null); const main = useRef<HTMLButtonElement>(null); const inside = m.stage === 'in';
@@ -20,10 +21,9 @@ export default function Moment({ m, entries, quiet, onClose, onArrive, onShare }
   }, [m.stage]);
   return (
     <div className={'moment ' + m.stage} role="dialog" aria-modal="true" aria-label={inside ? `You're in at ${m.venue}` : `You're going to ${m.venue}`}>
-      <img className="momentbg" src={sceneUrl(m.scene)} alt="" />
       <div className="momenttop"><h1 key={m.stage}>{inside ? "You're in" : "You're going"}</h1><p>{inside ? `+1 entry. That makes ${entries}.` : quiet ? 'Ghost mode is on. Nobody sees your name.' : 'Your close friends can see it.'}</p></div>
       <div className="stubwrap"><div className="bigtix">
-        <div className="tixtop"><img src={sceneUrl(m.scene)} alt="" /><span className="tiletext"><b>{m.venue}</b><small>{m.kind} · {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</small></span></div>
+        <div className="tixtop"><Pic p={m.photo} eager /><div className="tixname"><b>{m.venue}</b><small>{m.kind} · {new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</small></div></div>
         <div className="perf" aria-hidden="true"><i /></div>
         {!inside ? <div className="stub"><svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#B23A17" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M7 11V8a5 5 0 0 1 10 0v3M6.500 11h11a1.500 1.500 0 0 1 1.500 1.500v6a1.500 1.500 0 0 1-1.500 1.500h-11A1.500 1.500 0 0 1 5 18.500v-6A1.500 1.500 0 0 1 6.500 11zM12 14.500v2" /></svg><b>{m.perk ? "Something's waiting" : 'Your entry is waiting'}</b><span>{m.perk ? 'Walk in and it opens.' : 'Be there 3 minutes and it counts.'}</span></div>
           : m.perk ? <div className="stub gold side"><span className="qr"><svg role="img" aria-label="Sample code" viewBox="0 0 21 21" shapeRendering="crispEdges"><path fill="#26241D" d={SAMPLE_QR} /></svg></span><span className="col" style={{ gap: 5, alignItems: 'flex-start', textAlign: 'left' }}><b>{m.perk}</b><span>Show this at the bar</span><em>SAMPLE</em></span></div>

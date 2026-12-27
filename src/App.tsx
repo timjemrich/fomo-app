@@ -9,7 +9,8 @@ import { useSheetDrag } from './sheet';
 import { Onboard, SignIn } from './live';
 import Discover from './Discover';
 import Moment, { type MomentInfo } from './Moment';
-import { framing, sceneFor, sceneUrl, venueScene } from './scenes';
+import { eventPhoto, venuePhoto } from './photos';
+import { Pic } from './Pic';
 import type { Idea } from './ideas';
 import { END, START, clockOf, crowdAt, demo, demoUnlocked, friendsAtHour, setDemo, unlockDemo } from './demo';
 import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
@@ -219,7 +220,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
       setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: STEP[v.level], goingTonight: v.going ?? 0, tonight: v.tonight })) }));
       setFriends(fr); setRequests(rq); setHereAt(here?.venueId ?? null); setVerified(!!here?.verified);
       // I made it: celebrate once per place per night, whether FOMO was open when I walked in or noticed with the app closed.
-      if (here?.verified) { const k = `${here.venueId}|${api.localDay()}`; if (load('celebrated', '') !== k) { save('celebrated', k); const v = vs.find(x => x.id === here.venueId); if (v) setMoment({ stage: 'in', venue: v.name, kind: v.kind, scene: venueScene(v) }); } } noticeAdds(rq, fr);
+      if (here?.verified) { const k = `${here.venueId}|${api.localDay()}`; if (load('celebrated', '') !== k) { save('celebrated', k); const v = vs.find(x => x.id === here.venueId); if (v) setMoment({ stage: 'in', venue: v.name, kind: v.kind, photo: venuePhoto(v) }); } } noticeAdds(rq, fr);
       const today0 = new Date(api.localDay() + 'T00:00:00').getTime();
       setPlans(Object.fromEntries(pl.map(p => [`${p.venue_id}@${Math.round((new Date(p.day + 'T00:00:00').getTime() - today0) / 864e5)}`, true])));
     } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reach the server.'); }
@@ -306,6 +307,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
   useEffect(() => { if (pos) report(); }, [!!pos]);
   const locate = () => { tap(); if (pos) setFocus(f => ({ ...pos, n: (f?.n ?? 0) + 1 })); else { setNote(loc === 'denied' ? 'Location is off for FOMO. Turn it on in your settings.' : 'Finding you…'); startLocation(); } };
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 6000); return () => clearTimeout(t); }, [note]);
+  const nightPhoto = (v: Venue) => { const e = events.find(x => x.id === picked?.event) ?? events.find(x => x.venueId === v.id && x.day === api.localDay()); return (e && e.venueId === v.id ? eventPhoto(e) : null) ?? venuePhoto(v); };
   const checkIn = (v: Venue) => {
     tap();
     if (L) {
@@ -313,13 +315,13 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
       (async () => {
         try {
           await api.checkIn(v.id); await refresh();
-          if (atVenue === v.id) setNote(`Checked in at ${v.name}.`); else { setOpen(null); setMoment({ stage: 'going', venue: v.name, kind: v.kind, scene: venueScene(v) }); }
+          if (atVenue === v.id) setNote(`Checked in at ${v.name}.`); else { setOpen(null); setMoment({ stage: 'going', venue: v.name, kind: v.kind, photo: nightPhoto(v) }); }
           report();
         } catch (e) { setErr(e instanceof Error ? e.message : 'That did not go through. Try again.'); }
       })();
     }
     else if (hereAt === v.id) { setHereAt(null); return; }
-    if (demo) { setHereAt(v.id); setOpen(null); setMoment({ stage: 'going', venue: v.name, kind: v.kind, scene: venueScene(v), perk: PERKS[v.id.length % 3 + (v.type === 'club' ? 0 : 1)] ?? PERKS[1] }); return; }
+    if (demo) { setHereAt(v.id); setOpen(null); setMoment({ stage: 'going', venue: v.name, kind: v.kind, photo: nightPhoto(v), perk: PERKS[v.id.length % 3 + (v.type === 'club' ? 0 : 1)] ?? PERKS[1] }); return; }
     if (!L) { setHereAt(v.id); setNightDays(d => { const t = api.localDay() + '|' + v.id; const next = d.includes(t) ? d : [...d, t]; save('entries', next); return next; }); }
     const line = `${v.name} · ${city.name} · ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
     setNights(n => { const next = [line, ...n.filter(x => x !== line)].slice(0, 30); save('nights', next); return next; });
@@ -623,7 +625,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </div>
       )}
 
-      {tab === 'discover' && <Discover events={events} today={api.localDay()} city={city.name.split(',')[0]} ready={!L || !!liveEvents[city.id]} openLink={u => { tap(); openLink(u); }} onIdea={i => { tap(); setSheet({ idea: i }); }} onEvent={e => { tap(); goTo(e.city, e.venueId, e.day, e.id, true); }} />}
+      {tab === 'discover' && <Discover events={events} today={api.localDay()} ready={!L || !!liveEvents[city.id]} openLink={u => { tap(); openLink(u); }} onIdea={i => { tap(); setSheet({ idea: i }); }} onEvent={e => { tap(); goTo(e.city, e.venueId, e.day, e.id, true); }} />}
 
       <nav className="tabbar" aria-label="Main">
         {([['explore', 'Explore', Icon.map], ['discover', 'Discover', Icon.discover], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
@@ -638,9 +640,9 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         return (<>
           <div className="scrim" onClick={() => setOpen(null)} />
           <div className="sheet venuesheet" ref={venueDrag} role="dialog" aria-label={venue.name}>
-            <div className="vhero"><img src={sceneUrl(ev ? sceneFor(ev) : venueScene(venue))} alt="" style={framing(ev ? 'e' + ev.id : venue.id)} />
-              <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
-              <span className="tiletext"><b>{ev ? ev.title : venue.name}</b><small>{ev ? `${dayShort(Math.max(0, offsetOf(ev.day)))} · ${ev.time}` : `${venue.kind} · ${venue.miles} mi away${venue.closes !== 'late' ? ` · Open until ${venue.closes}` : ''}`}</small></span></div>
+            <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
+            {(() => { const ph = ev ? eventPhoto(ev) : venuePhoto(venue); return ph && <Pic key={ph.url} p={ph} eager className={'vpic' + (ph.ratio < 1 ? ' poster' : '')}><span /></Pic>; })()}
+            <div className="vtitle"><h1>{ev ? ev.title : venue.name}</h1><p className="muted">{ev ? `${dayShort(Math.max(0, offsetOf(ev.day)))} · ${ev.time}` : `${venue.kind} · ${venue.miles} mi away${venue.closes !== 'late' ? ` · Open until ${venue.closes}` : ''}`}</p></div>
             {ev ? (
               <div className="col" style={{ gap: 10 }}>
                 <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[ev.category] ?? 'Event'}</span>{ev.featured && <span className="tag">Featured</span>}</span>
@@ -689,6 +691,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               {!(today && L) && <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>}
               {tab !== 'explore' && <button className="btn ghost" onClick={() => { tap(); peeked.current = false; setFocus(f => ({ lat: venue.lat, lng: venue.lng, n: (f?.n ?? 0) + 1 })); setView('map'); setTab('explore'); setOpen(null); }}>See it on the map</button>}
               <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Close friends see your name; everyone else just sees the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
+              {(() => { const ph = ev ? eventPhoto(ev) : venuePhoto(venue); return ph && <p className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Picture from {ph.from}</p>; })()}
             </div>
           </div>
         </>);
@@ -740,7 +743,9 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
       {sheet && typeof sheet === 'object' && 'idea' in sheet && (() => { const i = sheet.idea; return (<>
         <div className="scrim" onClick={close} />
         <div className="sheet venuesheet" ref={ideaDrag} role="dialog" aria-label={i.title}>
-          <div className="vhero"><img src={sceneUrl(i.scene)} alt="" style={framing(i.id)} /><button className="handle" aria-label="Close" onClick={close} /><span className="tiletext"><span className="mood">{i.mood}</span><b>{i.title}</b></span></div>
+          <button className="handle" aria-label="Close" onClick={close} />
+          {i.event && <Pic p={eventPhoto(i.event)} eager className={'vpic' + ((eventPhoto(i.event)?.ratio ?? 1) < 1 ? ' poster' : '')}><span /></Pic>}
+          <div className="vtitle"><small className="ideamood">{i.mood}</small><h1>{i.title}</h1></div>
           <ol className="steps">{i.steps.map((x, k) => <li key={k}><i aria-hidden="true">{k + 1}</i><span>{x}</span></li>)}</ol>
           <button className="btn gold" onClick={() => tellFriends(`${i.title}. You in?`)}>{Icon.share}Send it to someone</button>
           {i.event ? <button className="btn ghost" onClick={() => { const e = i.event!; close(); goTo(e.city, e.venueId, e.day, e.id, true); }}>See {i.event.title.length < 26 ? i.event.title : 'the event'}</button> : <button className="btn ghost" onClick={() => { close(); setView('map'); setTab('explore'); }}>Open the map</button>}

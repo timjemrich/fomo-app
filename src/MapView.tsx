@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import { fogLayer, type FogLayer } from './fog';
 import { planPins, type PinPlan } from './pins';
+import { venuePhoto } from './photos';
 import { hillLayer, type HillLayer } from './hills';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import BASEMAPS from './basemaps.json';
@@ -12,7 +13,7 @@ import type { Ring } from './area';
 const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' };
 
 // Frame every venue in the city, leaving room for the controls on top and the friends card below.
-const TILT = 50;   // the map leans back so crowds can stand up from it
+const TILT = 48;   // the map leans back so crowds can stand up from it
 // FOMO's own colours over the plain street map: warm paper by day, warm ink by night.
 const PAINT = {
   light: { ground: '#F4EFE4', soft: '#EFE9DB', park: '#E8E8D3', water: '#CFDDDC', road: '#FFFFFF', lane: '#FBF8F0', edge: '#E7DECB', label: '#6E6958', halo: '#F8F4EA', build: '#DDD3BE' },
@@ -72,15 +73,23 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
   const settle = () => { window.clearTimeout(resting.current); resting.current = window.setTimeout(() => {
     const m = map.current; if (!m) return; if (m.isMoving()) { settle(); return; }
     const placed: number[][] = [], bodies: number[][] = []; const H = m.getContainer().clientHeight, W = m.getContainer().clientWidth;
-    for (const it of rank.current) {
-      const r = pins.current.get(it.id); if (!r || !r.on) continue; const p = m.project(r.mk.getLngLat()); if (p.x < -200 || p.x > W + 200 || p.y < -200 || p.y > H + 300) continue;
-      const y = p.y - r.lift, up = it.friends ? 42 : 0; const box = (named: boolean) => { const w = named ? it.w : it.friends > 1 ? 62 : 36, h = named ? 44 : 34; return [p.x - w / 2, y - (h + up) / 2, p.x + w / 2, y + (h + up) / 2]; };
+    const foot = new Map<number[], { el: HTMLElement; x: number; y: number; w: number }[]>();
+    const top = (el: HTMLElement) => el.querySelector<HTMLElement>('.up3')!;
+    const seen = rank.current.flatMap(it => { const r = pins.current.get(it.id); if (!r || !r.on) return []; const p = m.project(r.mk.getLngLat()); return p.x < -200 || p.x > W + 200 || p.y < -200 || p.y > H + 300 ? [] : [{ it, r, p }]; });
+    for (const { r, p } of seen) if (r.lift > 14) bodies.push([p.x - 46, p.y - r.lift - 10, p.x + 46, p.y + 36]);
+    const close = m.getZoom() < 15.2;   // same point at which neighbours get hills of their own
+    for (const { it, r, p } of seen) {
+      // Next door to a summit: friends line up at the foot of its hill, everything else waits for a closer look.
+      const body = close && r.lift <= 14 ? bodies.find(q => p.x > q[0] && p.x < q[2] && p.y > q[1] && p.y < q[3]) : undefined, low = !!body && it.friends > 0;
+      if (r.el.classList.contains('foot') !== low) { r.el.classList.toggle('foot', low); if (!low) top(r.el).style.transform = r.lift ? `translateY(${-r.lift - 16}px)` : ''; }
+      if (low) { r.el.classList.remove('mini', 'under'); foot.set(body!, [...(foot.get(body!) ?? []), { el: r.el, x: p.x, y: p.y, w: 34 + (it.friends - 1) * 26 }]); continue; }
+      const y = p.y - r.lift - (r.lift ? 16 : 0), up = it.friends ? 42 : 0; const box = (named: boolean) => { const w = named ? it.w : it.friends > 1 ? 62 : 36, h = named ? 44 : 34; return [p.x - w / 2, y - (h + up) / 2, p.x + w / 2, y + (h + up) / 2]; };
       const hit = (b: number[]) => placed.some(q => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
       let mini = false, under = false, b = box(r.named); if (hit(b)) { mini = r.named; b = box(false); under = !it.always && hit(b); }
-      if (!it.always && it.score < 200 && bodies.some(q => p.x > q[0] && p.x < q[2] && p.y > q[1] && p.y < q[3])) under = true;   // a quiet place behind a hill does not float on its face
-      if (r.lift > 14) bodies.push([p.x - 22, p.y - r.lift, p.x + 22, p.y + 6]);
+      if (body && !it.always) under = true;
       r.el.classList.toggle('mini', mini); r.el.classList.toggle('under', under); r.el.style.zIndex = String(under ? 0 : 400 - placed.length); if (!under) placed.push(b);
     }
+    foot.forEach((list, q) => { let x = (q[0] + q[2]) / 2 - (list.reduce((s, f) => s + f.w + 4, 0) - 4) / 2; for (const f of list) { top(f.el).style.transform = `translate(${Math.round(x + f.w / 2 - f.x)}px, ${Math.round(q[3] + 2 - f.y)}px)`; x += f.w + 4; } });
   }, 130); };
   const meMark = useRef<maplibregl.Marker | null>(null);
   const layout = useRef<() => void>(() => {});
@@ -92,7 +101,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     if (!el.current) return;
     let m: maplibregl.Map;
     try {
-      m = new maplibregl.Map({ container: el.current, style: dark ? STYLE.dark : STYLE.light, bounds: boundsOf(city), fitBoundsOptions: { padding: PAD, maxZoom: 14.5 }, attributionControl: false, minZoom: 2.6, pitch: TILT, maxPitch: 60 });
+      m = new maplibregl.Map({ container: el.current, style: dark ? STYLE.dark : STYLE.light, bounds: boundsOf(city), fitBoundsOptions: { padding: PAD, maxZoom: 14.5 }, attributionControl: false, minZoom: 2.6, pitch: TILT, maxPitch: 60, antialias: true });
       // The map credit sits bottom-left so the entries circle can have the bottom-right corner.
       m.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: '© OpenStreetMap contributors' }), 'bottom-left');
       // The map credit starts closed; it opens only when someone taps the small "i".
@@ -146,10 +155,9 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     const draw = () => {
       if (m.getSource('openmaptiles') && !m.getLayer('fomo-buildings')) dress(m, dark);
       if (!m.getLayer('hills')) {
-        hills.current = hillLayer('hills', dark, lift => { pins.current.forEach((r, id) => { const y = Math.round(lift.get(id) ?? 0); if (Math.abs(y - r.lift) > 1 || (!y && r.lift)) { r.lift = y; settle(); const c = r.el.querySelector<HTMLElement>('.up3'); if (c) c.style.transform = y ? `translateY(${-y}px)` : ''; } }); });
+        hills.current = hillLayer('hills', dark, lift => { pins.current.forEach((r, id) => { const y = Math.round(lift.get(id) ?? 0); if (Math.abs(y - r.lift) > 1 || (!y && r.lift)) { r.lift = y; r.el.classList.toggle('up', y > 14); settle(); const c = r.el.querySelector<HTMLElement>('.up3'); if (c) c.style.transform = y ? `translateY(${-y - 16}px)` : ''; } }); });
         m.addLayer(hills.current, m.getLayer('fog') ? 'fog' : undefined);
       }
-      hills.current?.setHills(venues.map(v => ({ id: v.id, lng: v.lng, lat: v.lat, step: levelStep(levelFor(later ? v.goingTonight : v.hereNow)) })).filter(h => h.step > 1));
       // --- Venue pins -------------------------------------------------------------------------------------------------
       // Which pins show is decided once per data change (pins.ts), from each venue's place on the earth and its rank,
       // never from what is on screen. Moving the map only adds pins that enter a wide margin around the screen and drops
@@ -163,6 +171,9 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
         b.setAttribute('aria-label', v.name);
         b.dataset.level = level;
         b.innerHTML = '<span class="up3"><span class="who"></span><span class="tagline"><span class="ic">' + (fav ? HEART : v.tonight || eventInfo?.[v.id] ? TYPE_ICON.event : TYPE_ICON[v.type]) + '</span><span class="txt"><b></b><small></small></span></span></span>';
+        // A place with a crowd shows its own picture; a favorite keeps its heart.
+        const ph = !fav && levelStep(level) >= 3 ? venuePhoto(v) : null; const ic = b.querySelector<HTMLElement>('.ic')!; ic.classList.toggle('pic', !!ph);
+        if (ph) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.onload = () => { ic.innerHTML = ''; ic.appendChild(im); }; im.onerror = () => ic.classList.remove('pic'); im.src = ph.url; im.alt = ''; }
         const kept = pins.current.get(v.id); if (kept) kept.lift = 0;
         // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.
         const who = b.querySelector('.who')!;
@@ -179,6 +190,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       });
       const key = input.map(p => `${p.id}:${p.score}:${p.always ? 1 : 0}${p.event ? 1 : 0}:${p.lng},${p.lat}`).join(';');
       if (key !== plan.current.key) plan.current = { key, map: planPins(input) };   // only redone when the venues or their ranking actually change
+      hills.current?.setHills(venues.map((v, i) => ({ id: v.id, lng: v.lng, lat: v.lat, step: levelStep(levelFor(later ? v.goingTonight : v.hereNow)), weight: input[i].score })).filter(h => h.step > 1));   // ranked like the names, so each summit is the place whose name stands on it
       rank.current = input.map((p, i) => ({ id: p.id, w: p.w, score: p.score, always: p.always, friends: (friendsAt[venues[i].id] ?? []).length })).sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1));
       const items = venues.map(v => ({ v, sig: sigOf(v), ...plan.current.map.get(v.id)! }));
       // Pins whose venue is gone (a filter or a search) leave at once; pins whose details changed are refreshed in place.
@@ -234,7 +246,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     const put = () => {
       try {
         if (m.getLayer('fog')) { fog.current?.setHoles(holes.current); return; }
-        fog.current = fogLayer('fog', dark ? [0, 0, 0] : [0x2B / 255, 0x2A / 255, 0x20 / 255], 0.5, holes.current);
+        fog.current = fogLayer('fog', dark ? [0, 0, 0] : [0xDD / 255, 0xD5 / 255, 0xC3 / 255], dark ? 0.5 : 0.8, holes.current);
         m.addLayer(fog.current);
       } catch { /* style still loading: the next styledata tries again */ }
     };
