@@ -57,7 +57,9 @@ const link = (u: string | null | undefined) => (u && /^https?:\/\//i.test(u) ? u
 // Upcoming events in one city, soonest first.
 export async function loadEvents(city: string): Promise<EventItem[]> {
   const rows = check(await need().from('events').select('id, venue_id, title, lineup, starts_at, ends_at, featured, category, ticket_url, source_url, venues!inner(name, city)').eq('venues.city', city).gte('ends_at', new Date().toISOString()).order('starts_at').limit(200)) as unknown as { id: number; venue_id: string; title: string; lineup: string[]; starts_at: string; featured: boolean; category: string | null; ticket_url: string | null; source_url: string | null; venues: { name: string; city: string } }[];
-  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup, day: dayOfStamp(e.starts_at, e.venues.city), time: clock(e.starts_at, e.venues.city), category: e.category ?? 'party', featured: e.featured, url: link(e.ticket_url ?? e.source_url) }));
+  // "Time TBA" is written in the lineup when the organiser has not said; the stored hour is then only a placeholder.
+  const tba = /^time tba[.:]?\s*/i;
+  return rows.map(e => ({ id: String(e.id), venueId: e.venue_id, venue: e.venues.name, city: e.venues.city, title: e.title, lineup: e.lineup.map(x => x.replace(tba, '')).filter(Boolean), day: dayOfStamp(e.starts_at, e.venues.city), time: e.lineup.some(x => tba.test(x)) ? 'Time TBA' : clock(e.starts_at, e.venues.city), category: e.category ?? 'party', featured: e.featured, url: link(e.ticket_url ?? e.source_url) }));
 }
 // Venues with crowd levels for one city and day. Numbers below the minimum crowd never leave the database.
 export async function loadCity(city: string, day = today()): Promise<(Venue & { level: Level; going: number | null })[]> {

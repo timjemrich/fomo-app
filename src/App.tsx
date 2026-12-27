@@ -7,12 +7,17 @@ import { PhotoCrop, readPhoto, type Crop } from './crop';
 import * as native from './native';
 import { useSheetDrag } from './sheet';
 import { Onboard, SignIn } from './live';
+import Discover from './Discover';
+import Moment, { type MomentInfo } from './Moment';
+import { framing, sceneFor, sceneUrl, venueScene } from './scenes';
+import type { Idea } from './ideas';
+import { END, START, clockOf, crowdAt, demo, demoUnlocked, friendsAtHour, setDemo, unlockDemo } from './demo';
 import { CITIES, FRIENDS, REQUESTS, SAMPLE_PROMO, fetchRealVenues, goingLabel, levelFor, type EventItem, type FeedItem, type Friend, type Venue } from './data';
 
-type Tab = 'explore' | 'plans' | 'friends' | 'you';
+type Tab = 'explore' | 'discover' | 'plans' | 'friends' | 'you';
 type Kind = 'all' | 'bar' | 'club' | 'event';
-type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'invite' | 'tickets' | 'table' | 'table-sent' | 'drawing' | 'settings' | { friend: Friend };
-const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive', 'avatar', 'avatarSrc', 'avatarCrop', 'seenFeed', 'seenAdds', 'laterAdds', 'locLater', 'favs', 'invite'];
+type SheetId = null | 'city' | 'date' | 'add' | 'location' | 'delete' | 'blocked' | 'nights' | 'report-sent' | 'edit-profile' | 'my-profile' | 'invite' | 'tickets' | 'table' | 'table-sent' | 'drawing' | 'settings' | { friend: Friend } | { idea: Idea };
+const KEYS = ['welcomed', 'ghost', 'theme', 'city', 'nights', 'checkout', 'me', 'profileVis', 'shareLive', 'avatar', 'avatarSrc', 'avatarCrop', 'seenFeed', 'seenAdds', 'laterAdds', 'locLater', 'favs', 'invite', 'celebrated', 'demo', 'demoSeen'];
 // The public address people are sent to. Inside the iPhone app the page's own address can be a local one, so it is fixed here.
 const SITE = typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && !/^(localhost|127\.|\[::1\])/.test(location.hostname) ? location.origin : 'https://fomo-app-black.vercel.app';
 // Arriving through someone's invite link: remember whose it was until the profile exists, and tidy the address bar.
@@ -34,13 +39,13 @@ function dayFactor(offset: number, id: string) {
   return base * (0.75 + (h % 50) / 100);
 }
 
-function Sheet({ title, sub, onClose, children, action }: { title: string; sub?: string; onClose: () => void; children: ReactNode; action?: ReactNode }) {
+function Sheet({ title, sub, onClose, children, action, onTitle }: { title: string; sub?: string; onClose: () => void; children: ReactNode; action?: ReactNode; onTitle?: () => void }) {
   const drag = useSheetDrag(onClose);
   return (<>
     <div className="scrim" onClick={onClose} />
     <div className="sheet" ref={drag} role="dialog" aria-label={title}>
       <button className="handle" aria-label="Close" onClick={onClose} />
-      <div className="col" style={{ gap: 6, position: 'relative', paddingRight: action ? 56 : 0 }}>{action}<h1 className="serif" style={{ fontSize: 26, fontWeight: 600 }}>{title}</h1>{sub && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{sub}</p>}</div>
+      <div className="col" style={{ gap: 6, position: 'relative', paddingRight: action ? 56 : 0 }}>{action}<h1 className="serif" onClick={onTitle} style={{ fontSize: 26, fontWeight: 600 }}>{title}</h1>{sub && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{sub}</p>}</div>
       {children}
     </div>
   </>);
@@ -58,6 +63,7 @@ export default function App() {
   const [cityId, setCityId] = useState(() => { const c = load('city', 'tampa'); return CITIES.some(x => x.id === c && x.live) ? c : 'tampa'; });
   const [sheet, setSheet] = useState<SheetId>(null);
   const venueDrag = useSheetDrag(() => setOpen(null));
+  const ideaDrag = useSheetDrag(() => setSheet(null));
   const [picked, setPicked] = useState<{ venue: string; event: string } | null>(null);   // the event someone tapped, shown first on its place's page
   const [hereAt, setHereAt] = useState<string | null>(null);            // venue I am checked in at
   const [plans, setPlans] = useState<Record<string, boolean>>({});      // "venueId@day" I said I am going to
@@ -66,9 +72,14 @@ export default function App() {
   const [hours, setHours] = useState<number>(() => load('checkout', 0));
   const [nights, setNights] = useState<string[]>(() => load('nights', []));
   // With a live backend everything below starts empty and is filled from the database; otherwise it is sample data.
-  const L = api.live;
-  const [friends, setFriends] = useState<Friend[]>(L ? [] : FRIENDS);
-  const [requests, setRequests] = useState<Friend[]>(L ? [] : REQUESTS);
+  // The demo crowd reads real places and events but behaves like sample mode, so nothing done in it is ever sent anywhere.
+  const L = api.live && !demo;
+  const D = api.live && demo;
+  const [hour, setHour] = useState(22.5);                              // demo: what time it is
+  const [playing, setPlaying] = useState(false);
+  const [moment, setMoment] = useState<MomentInfo | null>(null);        // "You're going" / "You're in"
+  const [friendList, setFriends] = useState<Friend[]>(L || demo ? [] : FRIENDS);
+  const [requests, setRequests] = useState<Friend[]>(L || demo ? [] : REQUESTS);
   const [signedIn, setSignedIn] = useState<boolean | null>(L ? null : true);
   const [hasProfile, setHasProfile] = useState<boolean | null>(L ? null : true);
   const [liveVenues, setLiveVenues] = useState<Record<string, Venue[]>>({});
@@ -95,7 +106,7 @@ export default function App() {
   const [crop, setCrop] = useState<{ src: string; start?: Crop } | null>(null);   // photo being positioned
   const [laterAdds, setLaterAdds] = useState<string[]>(() => load('laterAdds', []));   // "added you as a close friend" cards I put off
   const [note, setNote] = useState('');
-  const [nightDays, setNightDays] = useState<string[]>(() => load('entries', []));   // sample mode: "day|venue" I checked in at
+  const [nightDays, setNightDays] = useState<string[]>(() => demo ? [] : load('entries', []));   // sample mode: "day|venue" I checked in at
   const [q, setQ] = useState('');                                        // venue search text
   const [liveEvents, setLiveEvents] = useState<Record<string, EventItem[]>>({});
   const [planList, setPlanList] = useState<{ venue_id: string; day: string; name: string; city: string }[]>([]);
@@ -123,48 +134,56 @@ export default function App() {
   const toggleDark = () => { tap(); setDark(d => { save('theme', d ? 'light' : 'dark'); return !d; }); };
 
   // My own check-in and plans count toward the crowd, with or without ghost mode.
-  const cityAll = useMemo<Venue[]>(() => {
+  const baseAll = useMemo<Venue[]>(() => {
     // Live: levels and counts come from the database as they are. Sample: my own check-in and plans are added locally.
     if (L) return liveVenues[`${city.id}@${day}`] ?? [];
+    if (demo && liveVenues[`${city.id}@${day}`]?.length) return liveVenues[`${city.id}@${day}`];
     return [...city.venues, ...(real[city.id] ?? [])].map(v => ({
       ...v, tonight: day === 0 ? v.tonight : undefined, hereNow: v.hereNow + (hereAt === v.id ? 1 : 0),
       goingTonight: Math.round(v.goingTonight * dayFactor(day, v.id)) + (plans[`${v.id}@${day}`] ? 1 : 0),
     }));
   }, [hereAt, plans, city, day, real, liveVenues]);
+  const cityAll = useMemo(() => demo ? crowdAt(baseAll, day === 0 ? hour : 23.5) : baseAll, [baseAll, hour, day]);
+  const friends = useMemo(() => demo ? friendsAtHour(baseAll, hour).filter(f => !friendList.some(x => x.id === '-' + f.id)).map(f => ({ ...f, ...friendList.find(x => x.id === f.id) && { myClose: friendList.find(x => x.id === f.id)!.myClose } })) : friendList, [baseAll, hour, friendList]);
   // Upcoming events: from the database when live; in the sample data, tonight's parties.
-  const events = useMemo<EventItem[]>(() => L ? (liveEvents[city.id] ?? []) : city.venues.filter(v => v.tonight).map(v => ({ id: v.id, venueId: v.id, venue: v.name, city: city.id, title: v.tonight!.title, lineup: v.tonight!.lineup, day: api.localDay(0), time: v.tonight!.time, category: 'party', featured: v.tonight!.featured })), [liveEvents, city]);
+  const events = useMemo<EventItem[]>(() => L || (demo && liveEvents[city.id]?.length) ? (liveEvents[city.id] ?? []) : city.venues.filter(v => v.tonight).map(v => ({ id: v.id, venueId: v.id, venue: v.name, city: city.id, title: v.tonight!.title, lineup: v.tonight!.lineup, day: api.localDay(0), time: v.tonight!.time, category: 'party', featured: v.tonight!.featured })), [liveEvents, city]);
   // On the map, the Events filter shows every place with something coming up, labelled with the date of its next event.
   const favIds = useMemo(() => new Set(favs.map(f => f.id)), [favs]);
   const eventInfo = useMemo(() => { const m: Record<string, string> = {}; const t = api.localDay(); for (const e of events) if (e.day >= t && !m[e.venueId]) m[e.venueId] = e.day === t ? 'Today' : new Date(e.day + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); return m; }, [events]);
   const venues = useMemo<Venue[]>(() => cityAll.filter(v => kind === 'all' || (kind === 'event' ? !!eventInfo[v.id] || !!v.tonight : kind === 'club' ? v.type === 'club' || v.type === 'afters' : v.type === kind)), [cityAll, kind, eventInfo]);
   const found = useMemo(() => { const t = q.trim().toLowerCase(); return t ? cityAll.filter(v => v.name.toLowerCase().includes(t)).sort((a, b) => Number(b.name.toLowerCase().startsWith(t)) - Number(a.name.toLowerCase().startsWith(t)) || a.name.localeCompare(b.name)).slice(0, 40) : []; }, [q, cityAll]);
   const offsetOf = (iso: string) => Math.round((new Date(iso + 'T00:00:00').getTime() - new Date(api.localDay() + 'T00:00:00').getTime()) / 864e5);
-  const goTo = (cityOf: string, venueId: string, iso: string, eventId?: string) => { const o = Math.max(0, offsetOf(iso)); const dest = CITIES.find(c => c.id === cityOf); if (dest && !dest.live) { setNote(`${dest.name.split(',')[0]} is coming soon.`); return; } if (dest && cityOf !== city.id) goCity(cityOf); setDay(o); setLater(o > 0); setTab('explore'); setQ(''); setPicked(eventId ? { venue: venueId, event: eventId } : null); setOpen(venueId); };
+  const goTo = (cityOf: string, venueId: string, iso: string, eventId?: string, stay = false) => { const o = Math.max(0, offsetOf(iso)); const dest = CITIES.find(c => c.id === cityOf); if (dest && !dest.live) { setNote(`${dest.name.split(',')[0]} is coming soon.`); return; } if (dest && cityOf !== city.id) goCity(cityOf); setDay(o); setLater(o > 0); if (!stay) setTab('explore'); setQ(''); setPicked(eventId ? { venue: venueId, event: eventId } : null); setOpen(venueId); };
   // My calendar: everything I said I am going to, soonest first.
-  const myPlans = useMemo(() => L ? planList : Object.keys(plans).filter(k => plans[k]).map(k => { const [id, o] = k.split('@'); const c = CITIES.find(x => x.venues.some(v => v.id === id)); return { venue_id: id, day: api.localDay(Number(o)), name: c?.venues.find(v => v.id === id)?.name ?? '', city: c?.id ?? '' }; }).sort((a, b) => a.day.localeCompare(b.day)), [planList, plans]);
+  const myPlans = useMemo(() => L ? planList : Object.keys(plans).filter(k => plans[k]).map(k => { const [id, o] = k.split('@'); const c = CITIES.find(x => x.venues.some(v => v.id === id)); return { venue_id: id, day: api.localDay(Number(o)), name: c?.venues.find(v => v.id === id)?.name ?? Object.values(liveVenues).flat().find(v => v.id === id)?.name ?? '', city: c?.id ?? city.id }; }).sort((a, b) => a.day.localeCompare(b.day)), [planList, plans, liveVenues]);
   const MAX_ENTRIES = 30;
   const month = new Date().toLocaleDateString('en-US', { month: 'long' });
   const invited = L ? liveInvites : 0;
-  const entries = Math.min(MAX_ENTRIES, L ? liveNights + liveInvites : nightDays.filter(d => d.slice(0, 7) === api.localDay().slice(0, 7)).length);
+  const entries = Math.min(MAX_ENTRIES, L ? liveNights + liveInvites : nightDays.filter(d => d.slice(0, 7) === api.localDay().slice(0, 7)).length + (demo ? 4 : 0));
   const count = (v: Venue) => later ? v.goingTonight : v.hereNow;
   const today = day === 0;
   // Friends' live spots only apply to today; other dates show who has a plan for that date (none in the sample data).
   const friendsAt = (id: string) => today ? friends.filter(f => f.venueId === id && sees(f)) : [];
   const sorted = useMemo(() => [...venues].sort((a, b) => sort === 'nearest' ? a.miles - b.miles : sort === 'friends' ? friendsAt(b.id).length - friendsAt(a.id).length || count(b) - count(a) : count(b) - count(a)), [venues, sort, later, friends, day]);
-  const allVenues = L ? Object.values(liveVenues).flat() : CITIES.flatMap(c => c.venues);
+  const allVenues = L || (demo && Object.keys(liveVenues).length) ? Object.values(liveVenues).flat() : CITIES.flatMap(c => c.venues);
   const goCity = (id: string) => { if (!CITIES.some(c => c.id === id && c.live)) return; setCityId(id); save('city', id); };
-  const out = today ? friends.filter(f => f.venueId && sees(f) && (L ? venues : city.venues).some(v => v.id === f.venueId)) : [];
+  const out = today ? friends.filter(f => f.venueId && sees(f) && (L || demo ? venues : city.venues).some(v => v.id === f.venueId)) : [];
   const topSpot = [...venues].sort((x, y) => friendsAt(y.id).length - friendsAt(x.id).length)[0];
   const friendsOnMap = useMemo(() => { const m: Record<string, { i: string; a?: string }[]> = {}; out.forEach(f => { (m[f.venueId!] ??= []).push({ i: f.initials, a: f.avatar }); }); return m; }, [friends, city, day, venues]);
   const locked = useMemo(() => CITIES.filter(c => !c.live), []);
   // The open part of the map follows where the bars and clubs actually are (places that only host events do not stretch it).
   const spots = cityAll.filter(v => v.type !== 'event');
   const area = useMemo(() => outline(spots), [city.id, spots.length]);
-  const venue = cityAll.find(v => v.id === open) ?? null;
+  // A place on a day still being fetched shows right away, without that day's party until it arrives.
+  const venue = cityAll.find(v => v.id === open) ?? (open && !cityAll.length ? (() => { const v = allVenues.find(x => x.id === open); return v ? { ...v, tonight: undefined, hereNow: 0, goingTonight: 0 } : null; })() : null);
+  // Opened from Discover for another day: once closed, the map goes back to tonight.
+  const peeked = useRef(false);
+  useEffect(() => { if (open && tab === 'discover') peeked.current = true; if (!open && peeked.current) { peeked.current = false; if (tab === 'discover') { setDay(0); setLater(false); } } }, [open]);
   useEffect(() => { if (picked && open !== picked.venue) setPicked(null); }, [open]);
   const name = (id?: string) => allVenues.find(v => v.id === id)?.name ?? '';
   const KINDS = [['all', 'All'], ['bar', 'Bars'], ['club', 'Clubs'], ['event', 'Events']] as const;
 const MAX_FAVS = 5;
+const PERKS = ['Skip the line', 'First drink free', 'No cover', 'First drink free'];   // demo only: no venue has offered one yet
 // Opens the ticket seller's own page. Inside the iPhone app this hands off to Safari, so closing it comes straight back to FOMO.
 const openLink = (url: string) => { try { window.open(url, '_blank', 'noopener,noreferrer'); } catch { location.href = url; } };
 const host = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return 'the ticket page'; } };
@@ -174,6 +193,13 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
   const miles = (v: { lat: number; lng: number }) => { const dy = (v.lat - city.lat) * 69, dx = (v.lng - city.lng) * 69 * Math.cos(city.lat * Math.PI / 180); return Math.round(Math.hypot(dx, dy) * 10) / 10; };
   const STEP = { Quiet: 0, Lively: 10, Busy: 30, Packed: 70 } as const; // the database only gives a level, never a small number
   const refresh = async () => {
+    if (D) {   // demo crowd: read places and events, and nothing about people
+      try {
+        const [vs, ev] = await Promise.all([api.loadCity(city.id, api.localDay(day)), api.loadEvents(city.id)]);
+        setLiveEvents(m => ({ ...m, [city.id]: ev })); setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: 0, goingTonight: 0, tonight: v.tonight })) }));
+      } catch { /* not signed in, or offline: the sample places stand in */ }
+      return;
+    }
     if (!L || !signedIn) return;
     try {
       const prof = await api.loadMe();
@@ -191,7 +217,9 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
       setLiveNights(nm); setLiveInvites(iv); noticeFeed(fl.feed);
       setLiveEvents(m => ({ ...m, [city.id]: ev })); setPlanList(pl);
       setLiveVenues(m => ({ ...m, [`${city.id}@${day}`]: vs.map(v => ({ ...v, miles: miles(v), hereNow: STEP[v.level], goingTonight: v.going ?? 0, tonight: v.tonight })) }));
-      setFriends(fr); setRequests(rq); setHereAt(here?.venueId ?? null); setVerified(!!here?.verified); noticeAdds(rq, fr);
+      setFriends(fr); setRequests(rq); setHereAt(here?.venueId ?? null); setVerified(!!here?.verified);
+      // I made it: celebrate once per place per night, whether FOMO was open when I walked in or noticed with the app closed.
+      if (here?.verified) { const k = `${here.venueId}|${api.localDay()}`; if (load('celebrated', '') !== k) { save('celebrated', k); const v = vs.find(x => x.id === here.venueId); if (v) setMoment({ stage: 'in', venue: v.name, kind: v.kind, scene: venueScene(v) }); } } noticeAdds(rq, fr);
       const today0 = new Date(api.localDay() + 'T00:00:00').getTime();
       setPlans(Object.fromEntries(pl.map(p => [`${p.venue_id}@${Math.round((new Date(p.day + 'T00:00:00').getTime() - today0) / 864e5)}`, true])));
     } catch (e) { setErr(e instanceof Error ? e.message : 'Could not reach the server.'); }
@@ -269,7 +297,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
       const r = await api.herePing(at); const now = r.state === 'here' ? r.venue_id ?? null : null;
       if (now !== atRef.current) {
         setAtVenue(now);
-        if (now) setNote(r.entry ? `You made it to ${r.venue}. Entry counted.` : `You're at ${r.venue}.`);
+        if (now && !r.entry) setNote(`You're at ${r.venue}.`);   // an earned entry gets its own moment, from refresh()
         refresh();
       }
     } catch { /* try again on the next round */ }
@@ -285,17 +313,27 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
       (async () => {
         try {
           await api.checkIn(v.id); await refresh();
-          setNote(atVenue === v.id ? `Checked in at ${v.name}.` : `You're going to ${v.name}. Be there 3 minutes and your entry counts.`);
+          if (atVenue === v.id) setNote(`Checked in at ${v.name}.`); else { setOpen(null); setMoment({ stage: 'going', venue: v.name, kind: v.kind, scene: venueScene(v) }); }
           report();
         } catch (e) { setErr(e instanceof Error ? e.message : 'That did not go through. Try again.'); }
       })();
     }
     else if (hereAt === v.id) { setHereAt(null); return; }
+    if (demo) { setHereAt(v.id); setOpen(null); setMoment({ stage: 'going', venue: v.name, kind: v.kind, scene: venueScene(v), perk: PERKS[v.id.length % 3 + (v.type === 'club' ? 0 : 1)] ?? PERKS[1] }); return; }
     if (!L) { setHereAt(v.id); setNightDays(d => { const t = api.localDay() + '|' + v.id; const next = d.includes(t) ? d : [...d, t]; save('entries', next); return next; }); }
     const line = `${v.name} · ${city.name} · ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
     setNights(n => { const next = [line, ...n.filter(x => x !== line)].slice(0, 30); save('nights', next); return next; });
   };
-  const removeFriend = (f: Friend, block: boolean) => { if (L) run(() => block ? api.block(f.id) : api.removeFriend(f.id)); else setFriends(x => x.filter(q => q.id !== f.id)); if (block) setBlocked(x => [...x, f]); close(); };
+  // Demo: walking in. The entry is counted here on this phone only.
+  const arrive = () => { const id = hereAt; if (!id || !moment) return; setNightDays(d => { const t = api.localDay() + '|' + id; return d.includes(t) ? d : [...d, t]; }); setAtVenue(id); setVerified(true); setMoment({ ...moment, stage: 'in' }); };
+  const tellFriends = async (text: string) => { tap(); try { if (navigator.share) { await navigator.share({ title: 'FOMO', text, url: SITE }); return; } } catch { return; } try { await navigator.clipboard.writeText(`${text} ${SITE}`); setNote('Copied. Paste it to your friends.'); } catch { setNote(text); } };
+  // Demo: play the night forward, and say so when a made-up friend walks in somewhere.
+  useEffect(() => { if (!demo || !playing) return; const t = setInterval(() => setHour(h => h >= END ? START : h + .125), 420); return () => clearInterval(t); }, [playing]);
+  const wasHere = useRef<Record<string, string>>({});
+  useEffect(() => { if (!demo) return; for (const f of friends) { const at = f.status === 'here' ? f.venueId! : ''; if (playing && at && wasHere.current[f.id] !== at) setNote(`${f.name} just walked into ${name(at)}`); wasHere.current[f.id] = at; } }, [friends]);
+  const titleTaps = useRef<number[]>([]);
+  const titleTap = () => { const t = Date.now(); titleTaps.current = [...titleTaps.current.filter(x => t - x < 3000), t]; if (titleTaps.current.length >= 5) { titleTaps.current = []; unlockDemo(); setSheet(null); setTimeout(() => setSheet('settings'), 60); } };
+  const removeFriend = (f: Friend, block: boolean) => { if (L) run(() => block ? api.block(f.id) : api.removeFriend(f.id)); else setFriends(x => demo ? [...x, { ...f, id: '-' + f.id }] : x.filter(q => q.id !== f.id)); if (block) setBlocked(x => [...x, f]); close(); };
   const patchMe = (p: Parameters<typeof api.saveMe>[0]) => { if (L) run(() => api.saveMe(p)); };
   // Favorite spots: the heart on a bar or club. Five at most, so the list stays a real shortlist.
   const toggleFav = (v: Venue) => {
@@ -398,9 +436,14 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               })}
             </div>
           ) : null}
-          {!q.trim() && view === 'map' && <button className={'locate' + (out.length > 0 && topSpot ? ' up' : '')} onClick={locate} aria-label="Go to my location"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.5 3.5L3.8 10.4c-.6.3-.6 1.100 0 1.300l6.300 2.200 2.200 6.300c.2.6 1 .6 1.300 0L20.500 3.500z" /></svg></button>}
-          {!q.trim() && view === 'map' && <button className={'balance' + (out.length > 0 && topSpot ? ' up' : '')} onClick={() => setSheet('drawing')} aria-label={`${entries} entries in the ${month} drawing`}><svg aria-hidden="true" width="44" height="30" viewBox="0 0 44 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M5 2h34a3 3 0 0 1 3 3v5.500a4.500 4.500 0 0 0 0 9V25a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-5.500a4.500 4.500 0 0 0 0-9V5a3 3 0 0 1 3-3z" /></svg><b>{entries}</b></button>}
-          {!q.trim() && view === 'map' && out.length > 0 && topSpot && (
+          {!q.trim() && view === 'map' && <button className={'locate' + (demo || (out.length > 0 && topSpot) ? ' up' : '')} onClick={locate} aria-label="Go to my location"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.5 3.5L3.8 10.4c-.6.3-.6 1.100 0 1.300l6.300 2.200 2.200 6.300c.2.6 1 .6 1.300 0L20.500 3.500z" /></svg></button>}
+          {!q.trim() && view === 'map' && <button className={'balance' + (demo || (out.length > 0 && topSpot) ? ' up' : '')} onClick={() => setSheet('drawing')} aria-label={`${entries} entries in the ${month} drawing`}><svg aria-hidden="true" width="44" height="30" viewBox="0 0 44 30" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M5 2h34a3 3 0 0 1 3 3v5.500a4.500 4.500 0 0 0 0 9V25a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3v-5.500a4.500 4.500 0 0 0 0-9V5a3 3 0 0 1 3-3z" /></svg><b>{entries}</b></button>}
+          {demo && !q.trim() && view === 'map' && <div className="card demobar">
+            <button className="play" aria-label={playing ? 'Pause the night' : 'Play the night'} onClick={() => { tap(); setDay(0); setLater(false); setPlaying(p => !p); }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">{playing ? <path d="M7 5h3.500v14H7zM13.500 5H17v14h-3.500z" /> : <path d="M8 4.800v14.400L19.500 12z" />}</svg></button>
+            <span className="col grow" style={{ gap: 3 }}><span className="row" style={{ justifyContent: 'space-between', gap: 8 }}><b className="serif" style={{ fontSize: 18 }}>{clockOf(hour)}</b><span className="muted" style={{ fontSize: 12 }}>Demo crowd</span></span>
+              <input type="range" min={START} max={END} step={.125} value={hour} aria-label="Time of night" aria-valuetext={clockOf(hour)} onChange={e => { setPlaying(false); setDay(0); setLater(false); setHour(Number(e.target.value)); }} /></span>
+          </div>}
+          {!demo && !q.trim() && view === 'map' && out.length > 0 && topSpot && (
             <button className="card friends-card" onClick={() => setTab('friends')}>
               <span className="row" style={{ gap: 0 }}>{out.slice(0, 3).map((f, i) => <Avatar key={f.id} initials={f.initials} src={f.avatar} overlap={i > 0} />)}</span>
               <span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>{out.length} close friend{out.length > 1 ? 's are' : ' is'} out</span><span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>{friendsAt(topSpot.id).length} at {topSpot.name}</span></span>
@@ -580,8 +623,10 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </div>
       )}
 
+      {tab === 'discover' && <Discover events={events} today={api.localDay()} city={city.name.split(',')[0]} ready={!L || !!liveEvents[city.id]} openLink={u => { tap(); openLink(u); }} onIdea={i => { tap(); setSheet({ idea: i }); }} onEvent={e => { tap(); goTo(e.city, e.venueId, e.day, e.id, true); }} />}
+
       <nav className="tabbar" aria-label="Main">
-        {([['explore', 'Explore', Icon.map], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
+        {([['explore', 'Explore', Icon.map], ['discover', 'Discover', Icon.discover], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
           <button key={id} className="tab" aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}><span className="tabic">{icon}{id === 'friends' && unseen > 0 && <i aria-label={`${unseen} new`} />}</span>{label}</button>
         ))}
       </nav>
@@ -592,19 +637,20 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         const sameTonight = !!ev && !!venue.tonight && venue.tonight.title === ev.title && ev.day === api.localDay(day);
         return (<>
           <div className="scrim" onClick={() => setOpen(null)} />
-          <div className="sheet" ref={venueDrag} role="dialog" aria-label={venue.name}>
-            <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
+          <div className="sheet venuesheet" ref={venueDrag} role="dialog" aria-label={venue.name}>
+            <div className="vhero"><img src={sceneUrl(ev ? sceneFor(ev) : venueScene(venue))} alt="" style={framing(ev ? 'e' + ev.id : venue.id)} />
+              <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
+              <span className="tiletext"><b>{ev ? ev.title : venue.name}</b><small>{ev ? `${dayShort(Math.max(0, offsetOf(ev.day)))} · ${ev.time}` : `${venue.kind} · ${venue.miles} mi away${venue.closes !== 'late' ? ` · Open until ${venue.closes}` : ''}`}</small></span></div>
             {ev ? (
               <div className="col" style={{ gap: 10 }}>
-                <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[ev.category] ?? 'Event'}</span>{ev.featured && <span className="tag">Featured</span>}<span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{dayShort(Math.max(0, offsetOf(ev.day)))} · {ev.time}</span></span>
-                <h1 className="serif" style={{ fontSize: 28, fontWeight: 600, letterSpacing: -0.4, lineHeight: 1.15 }}>{ev.title}</h1>
+                <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[ev.category] ?? 'Event'}</span>{ev.featured && <span className="tag">Featured</span>}</span>
                 {ev.lineup.length > 0 && <span style={{ fontSize: 14, lineHeight: 1.5 }}>{ev.lineup.join(' · ')}</span>}
                 <div className="stat placeline" style={{ position: 'relative' }}>{venue.type !== 'event' && <button className={'heart' + (favIds.has(venue.id) ? ' on' : '')} aria-pressed={favIds.has(venue.id)} aria-label={favIds.has(venue.id) ? `Remove ${venue.name} from favorites` : `Add ${venue.name} to favorites`} onClick={() => toggleFav(venue)}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill={favIds.has(venue.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z" /></svg></button>}<span className="muted" style={{ fontSize: 12 }}>Where</span><span style={{ fontSize: 17, fontWeight: 600, paddingRight: venue.type !== 'event' ? 52 : 0 }}>{venue.name}</span><span className="muted" style={{ fontSize: 13 }}>{venue.kind} · {venue.miles} mi away{venue.closes !== 'late' && ` · Open until ${venue.closes}`}</span></div>
                 {ev.url && <button className="btn gold" onClick={() => { tap(); openLink(ev.url!); }}>{Icon.ticket}Get tickets</button>}
                 {ev.url && <span className="muted" style={{ fontSize: 12, textAlign: 'center' }}>Opens {host(ev.url)}. Sold by the event, not by FOMO.</span>}
               </div>
             ) : (
-            <div className="col" style={{ gap: 6, position: 'relative' }}>{venue.type !== 'event' && <button className={'heart' + (favIds.has(venue.id) ? ' on' : '')} aria-pressed={favIds.has(venue.id)} aria-label={favIds.has(venue.id) ? `Remove ${venue.name} from favorites` : `Add ${venue.name} to favorites`} onClick={() => toggleFav(venue)}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill={favIds.has(venue.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z" /></svg></button>}<h1 className="serif" style={{ fontSize: 30, fontWeight: 600, letterSpacing: -0.4, paddingRight: venue.type !== 'event' ? 52 : 0 }}>{venue.name}</h1><p className="muted" style={{ fontSize: 14 }}>{venue.kind} · {venue.miles} mi away{venue.closes !== 'late' && ` · Open until ${venue.closes}`}</p>{venue.late && <span className="tag late">Open late</span>}</div>
+            <>{venue.type !== 'event' && <button className={'heart' + (favIds.has(venue.id) ? ' on' : '')} aria-pressed={favIds.has(venue.id)} aria-label={favIds.has(venue.id) ? `Remove ${venue.name} from favorites` : `Add ${venue.name} to favorites`} onClick={() => toggleFav(venue)}><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill={favIds.has(venue.id) ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinejoin="round"><path d="M12 20.500s-7.500-4.600-7.500-10.100A4.300 4.300 0 0 1 12 7.600a4.300 4.300 0 0 1 7.500 2.800c0 5.500-7.500 10.100-7.500 10.100z" /></svg></button>}{venue.late && <span className="tag late">Open late</span>}</>
             )}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Right now</span><span style={{ fontSize: 20, fontWeight: 600, color: level === 'Quiet' ? 'var(--muted)' : 'var(--crowd)' }}>{level}</span><Meter level={level} /></div>
@@ -641,13 +687,14 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               {today && L && here && atVenue !== venue.id && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>{loc === 'denied' || loc === 'none' ? "Your close friends see you're going. Location is off, so FOMO cannot tell when you arrive and this check-in will not earn an entry." : "Your close friends see you're going. Once you've been here 3 minutes you show as here, and your entry counts."}</p>}
               {today && L && here && atVenue !== venue.id && loc === 'denied' && <button className="btn ghost" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>}
               {!(today && L) && <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>}
+              {tab !== 'explore' && <button className="btn ghost" onClick={() => { tap(); peeked.current = false; setFocus(f => ({ lat: venue.lat, lng: venue.lng, n: (f?.n ?? 0) + 1 })); setView('map'); setTab('explore'); setOpen(null); }}>See it on the map</button>}
               <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Close friends see your name; everyone else just sees the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
             </div>
           </div>
         </>);
       })()}
 
-      {sheet === 'settings' && <Sheet title="Settings" sub="Location, privacy, notifications and your account." onClose={close}
+      {sheet === 'settings' && <Sheet title="Settings" onTitle={titleTap} sub="Location, privacy, notifications and your account." onClose={close}
         action={<button className="gear themebtn" aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'} onClick={toggleDark}>{dark ? Icon.sun : Icon.moon}</button>}>
           <h2 className="h2 sethead">Location</h2>
           <section className="card col setgroup">
@@ -685,7 +732,20 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             <button className="setting" onClick={() => setSheet('nights')}><span className="col" style={{ gap: 2 }}><span>My nights</span><span className="muted setsub">Where you have been. Only you see this.</span></span><span className="muted" style={{ fontSize: 14 }}>Private</span></button>
             <button className="setting" style={{ color: 'var(--danger)' }} onClick={() => setSheet('delete')}><span>{L ? 'Sign out or delete account' : 'Delete account'}</span></button>
           </section>
+          {(demo || demoUnlocked()) && <><h2 className="h2 sethead">Testing</h2><section className="card col setgroup">
+            <div className="setting"><span className="col" style={{ gap: 2 }}><span>Demo crowd</span><span className="muted setsub">Made-up people on this phone only, so you can try a full night. Nothing you do in it is saved or sent.</span></span><button className="switch" role="switch" aria-checked={demo} aria-label="Demo crowd" onClick={() => { tap(); setDemo(!demo); }}><span /></button></div>
+          </section></>}
       </Sheet>}
+
+      {sheet && typeof sheet === 'object' && 'idea' in sheet && (() => { const i = sheet.idea; return (<>
+        <div className="scrim" onClick={close} />
+        <div className="sheet venuesheet" ref={ideaDrag} role="dialog" aria-label={i.title}>
+          <div className="vhero"><img src={sceneUrl(i.scene)} alt="" style={framing(i.id)} /><button className="handle" aria-label="Close" onClick={close} /><span className="tiletext"><span className="mood">{i.mood}</span><b>{i.title}</b></span></div>
+          <ol className="steps">{i.steps.map((x, k) => <li key={k}><i aria-hidden="true">{k + 1}</i><span>{x}</span></li>)}</ol>
+          <button className="btn gold" onClick={() => tellFriends(`${i.title}. You in?`)}>{Icon.share}Send it to someone</button>
+          {i.event ? <button className="btn ghost" onClick={() => { const e = i.event!; close(); goTo(e.city, e.venueId, e.day, e.id, true); }}>See {i.event.title.length < 26 ? i.event.title : 'the event'}</button> : <button className="btn ghost" onClick={() => { close(); setView('map'); setTab('explore'); }}>Open the map</button>}
+        </div></>); })()}
+      {moment && <Moment m={moment} entries={entries} quiet={ghost} onClose={() => { const v = moment.stage === 'in' ? allVenues.find(x => x.name === moment.venue) : null; setMoment(null); if (v) { setView('map'); setKind('all'); setTab('explore'); setFocus(f => ({ lat: v.lat, lng: v.lng, n: (f?.n ?? 0) + 1 })); } }} onArrive={demo ? arrive : undefined} onShare={() => tellFriends(`I'm going to ${moment.venue} tonight. Come find me.`)} />}
 
       {sheet === 'drawing' && <Sheet title={`${month} drawing`} sub="Go out, check in, and you are in the running. The first drawing opens soon." onClose={close}>
         <div className="stat" style={{ gap: 10 }}>
@@ -739,14 +799,14 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </form>
       </Sheet>}
 
-      {sheet && typeof sheet === 'object' && (() => {
+      {sheet && typeof sheet === 'object' && 'friend' in sheet && (() => {
         const f = friends.find(x => x.id === sheet.friend.id) ?? sheet.friend;
         const mine = iShare(f);
         return (<Sheet title={f.name} sub={`@${f.handle} · ${mine ? 'Close friend' : 'Friend'}`} onClose={close}>
           {f.spots && f.spots.length > 0 && <div className="col" style={{ gap: 8 }}><span className="h2">Favorite spots</span><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{f.spots.map(s => <span key={s} className="chip" style={{ display: 'flex', alignItems: 'center', height: 40, background: 'var(--card)', color: 'var(--text)' }}>{s}</span>)}</div></div>}
           {f.plan && <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Shared plan</span><span style={{ fontSize: 16, fontWeight: 600 }}>{f.plan}</span></div>}
           <div className="stat"><span className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>{sees(f) ? (f.venueId && !f.plan ? `Tonight: ${name(f.venueId) || 'out'}` : 'Not out right now.') : `You will see where ${f.name} is going once they add you as a close friend.`}</span></div>
-          <button className={'btn' + (mine ? ' ghost' : '')} onClick={() => { tap(); if (L) run(() => api.setClose(f.id, !mine)); else setFriends(x => x.map(q => q.id === f.id ? { ...q, myClose: !mine } : q)); }}>{mine ? 'Remove from close friends' : 'Add to close friends'}</button>
+          <button className={'btn' + (mine ? ' ghost' : '')} onClick={() => { tap(); if (L) run(() => api.setClose(f.id, !mine)); else setFriends(x => demo ? [...x.filter(q => q.id !== f.id), { ...f, myClose: !mine }] : x.map(q => q.id === f.id ? { ...q, myClose: !mine } : q)); }}>{mine ? 'Remove from close friends' : 'Add to close friends'}</button>
           <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{mine ? (f.close ? `${f.name} sees where you are going, and you see them.` : `${f.name} can see where you are going. You will see them once they add you back.`) : (f.close ? `${f.name} shares with you. Add them back so they can see where you are going.` : `Close friends see where you are and where you are going. Adding ${f.name} does not show you where they are until they add you back.`)}</p>
           <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>
             <button className="setting" onClick={() => removeFriend(f, false)}><span>Remove friend</span></button>

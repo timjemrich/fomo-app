@@ -10,6 +10,7 @@ export function Avatar({ initials, src, size = 36, overlap = false }: { initials
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
 export const Icon = {
   map: <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" {...stroke}><path d="M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5L9 4z" /><path d="M9 4v13.5M15 6.5V20" /></svg>,
+  discover: <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" {...stroke}><rect x="3.500" y="3.500" width="9" height="11" rx="2.200" /><rect x="15.500" y="3.500" width="5" height="6" rx="1.800" /><rect x="15.500" y="12.500" width="5" height="8" rx="1.800" /><rect x="3.500" y="17.500" width="9" height="3" rx="1.500" /></svg>,
   friends: <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" {...stroke}><circle cx="9" cy="9" r="3.5" /><path d="M2.5 19c.6-3.2 3.2-5 6.5-5s5.9 1.8 6.5 5" /><circle cx="17" cy="8" r="2.5" /><path d="M17.5 13.5c2.2.3 3.7 1.8 4 4" /></svg>,
   you: <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" {...stroke}><circle cx="12" cy="8.5" r="4" /><path d="M4 20c1-3.8 4-6 8-6s7 2.2 8 6" /></svg>,
   search: <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" {...stroke} strokeWidth={2}><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>,
