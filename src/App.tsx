@@ -326,6 +326,11 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
     const line = `${v.name} · ${city.name} · ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
     setNights(n => { const next = [line, ...n.filter(x => x !== line)].slice(0, 30); save('nights', next); return next; });
   };
+  // "I'm in" on a Discover card: today it checks you in as going, another day it goes on your calendar. Tapping again undoes it.
+  const imIn = (e: EventItem) => {
+    const o = Math.max(0, offsetOf(e.day)), v = allVenues.find(x => x.id === e.venueId); if (!v) return; if (!o) { checkIn(v); return; }
+    tap(); const key = `${v.id}@${o}`, on = !plans[key]; if (L) run(() => api.setPlan(v.id, e.day, on)); else setPlans(p => ({ ...p, [key]: on })); if (on) setNote(`You're in. ${e.title} is on your calendar.`);
+  };
   // Demo: walking in. The entry is counted here on this phone only.
   const arrive = () => { const id = hereAt; if (!id || !moment) return; setNightDays(d => { const t = api.localDay() + '|' + id; return d.includes(t) ? d : [...d, t]; }); setAtVenue(id); setVerified(true); setMoment({ ...moment, stage: 'in' }); };
   const tellFriends = async (text: string) => { tap(); try { if (navigator.share) { await navigator.share({ title: 'FOMO', text, url: SITE }); return; } } catch { return; } try { await navigator.clipboard.writeText(`${text} ${SITE}`); setNote('Copied. Paste it to your friends.'); } catch { setNote(text); } };
@@ -625,7 +630,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </div>
       )}
 
-      {tab === 'discover' && <Discover events={events} today={api.localDay()} ready={!L || !!liveEvents[city.id]} openLink={u => { tap(); openLink(u); }} onIdea={i => { tap(); setSheet({ idea: i }); }} onEvent={e => { tap(); goTo(e.city, e.venueId, e.day, e.id, true); }} />}
+      {tab === 'discover' && <Discover isIn={e => { const o = Math.max(0, offsetOf(e.day)); return o ? !!plans[`${e.venueId}@${o}`] : hereAt === e.venueId; }} onIn={imIn} events={events} today={api.localDay()} ready={!L || !!liveEvents[city.id]} openLink={u => { tap(); openLink(u); }} onIdea={i => { tap(); setSheet({ idea: i }); }} onEvent={e => { tap(); goTo(e.city, e.venueId, e.day, e.id, true); }} />}
 
       <nav className="tabbar" aria-label="Main">
         {([['explore', 'Explore', Icon.map], ['discover', 'Discover', Icon.discover], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
