@@ -91,6 +91,9 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       const mine = lead.get(it.id), home = inside.get(it.id); r.lift = mine ? mine.up + 22 + (it.friends ? 21 : 0) : 0;
       if (home?.name) { r.el.classList.add('under'); r.el.style.zIndex = '0'; continue; }   // it is part of that neighborhood's crowd until you zoom in
       const box = (named: boolean, face = false, dx = 0, dy = 0) => { const up = it.friends && !face ? 42 : 0, w = face ? 30 + (it.friends - 1) * 26 : named ? it.w : it.friends > 1 ? 62 : 36, h = face ? 32 : named ? 44 : 34, y = p.y - r.lift + dy; return [p.x + dx - w / 2, y - (h + up) / 2, p.x + dx + w / 2, y + (h + up) / 2]; };
+      // A crowd's own name goes over its heads, or under its feet when a neighbour is standing there.
+      const own = mine ? groups.indexOf(mine) : -1, rest = mine ? bodies.filter((_, i) => i !== own) : bodies;
+      if (mine && (over(placed, box(r.named)) || over(rest, box(r.named)))) { const was = r.lift; r.lift = -(mine.down + 24 + (it.friends ? 21 : 0)); if (over(placed, box(r.named)) || over(rest, box(r.named))) r.lift = was; }
       const hit = (b: number[]) => over(placed, b) || (!mine && over(bodies, b));
       let mini = false, under = false, face = false, dx = 0, dy = 0, b = box(r.named);
       if (hit(b)) {
