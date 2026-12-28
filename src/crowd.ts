@@ -1,16 +1,15 @@
-// The crowd, shown as people. Where it is busy, little people stand around on the map: a handful when a place is lively,
-// a packed huddle that dances when it is full. No colors to decode; more people means more people.
+// The crowd, shown by the streets themselves. Where people are, the roads light up: gold when a place is lively, orange when
+// it is busy, deep red when it is packed, fading out a few blocks away. Nothing is placed on top of the map.
 //
-// Zoomed out they gather by neighborhood ("Ybor City"). Zoom in and they walk off to the places they are at.
-// How many are drawn follows the crowd LEVEL, never a head count, so it says no more than the word next to it does.
-// They are drawn on a plain canvas over the map, which leaves the map itself alone and costs very little to run.
-import type { Map as MlMap } from 'maplibre-gl';
+// The glow follows the crowd LEVEL of each place, never a head count, so it says no more than the word next to it does.
+// It is made of ordinary map lines copied from the roads already on screen, so it moves, turns and zooms with the map for free.
+import type { Map as MlMap, GeoJSONSource } from 'maplibre-gl';
 
 export interface Spot { id: string; lng: number; lat: number; step: number; weight: number; }   // step: 2 Lively, 3 Busy, 4 Packed
-export interface Group { key: string; name?: string; lead: string; ids: Set<string>; lng: number; lat: number; step: number; n: number; up: number; half: number; down: number; }
+export interface Group { key: string; name?: string; lead: string; ids: Set<string>; lng: number; lat: number; step: number; w: number; }
 export interface Crowd { set(list: Spot[]): void; groups(): Group[]; hit(x: number, y: number): Group | null; remove(): void; }
 
-export const NEAR = 13.1;   // from this zoom the crowd stands at places instead of neighborhoods
+export const NEAR = 13.1;   // from this zoom places carry their own names instead of the neighborhood's
 // Neighborhoods people say out loud: centre and reach in km.
 const AREAS: [string, number, number, number][] = [
   ['Ybor City', -82.4395, 27.9605, 1.3], ['Downtown Tampa', -82.459, 27.948, .95], ['Channelside', -82.449, 27.9425, .8], ['SoHo', -82.483, 27.938, 1.5], ['Davis Islands', -82.453, 27.929, .9],
@@ -19,87 +18,97 @@ const AREAS: [string, number, number, number][] = [
 ];
 const areaOf = (s: Spot) => { let best = -1, bd = 1; AREAS.forEach(([, lng, lat, r], i) => { const d = Math.hypot((s.lng - lng) * 98.4, (s.lat - lat) * 110.6) / r; if (d < bd) { bd = d; best = i; } }); return best; };
 const WEIGH = [0, 0, 1, 4, 10];
-// How a group stands: like a group photo, the back row looking over the shoulders of the front one, so every head shows.
-// Three for lively, five for busy, seven for packed. A neighborhood with several full places gets a third row.
-const FORMS: Record<number, number[]> = { 3: [1, 2], 5: [2, 3], 7: [3, 4], 12: [3, 4, 5] };
-const DX = 16.4, DY = 11;
-const SEATS: Record<number, [number, number][]> = Object.fromEntries(Object.entries(FORMS).map(([n, f]) => [n, f.flatMap((w, r) => Array.from({ length: w }, (_, i) => [(i - (w - 1) / 2) * DX, (r - (f.length - 1) / 2) * DY] as [number, number]))]));
 const mx = (lng: number) => (lng + 180) / 360 * 512, my = (lat: number) => (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2 * 512;
 
-// ---- The people ------------------------------------------------------------------------------------------------------
-// One simple peg stands for a person: a round head on a smooth body. They are pictures of a real 3D model, lit like a
-// product photo (public/pegs), so the shine and the shadow are right. Gold is lively, orange is busy, red is packed.
-const PW = 36, PH = 50, FOOT = 44.4;
-const shot = (n: string) => { const i = new Image(); i.decoding = 'async'; i.src = `/pegs/${n}.png`; return i; };
+// ---- The light -------------------------------------------------------------------------------------------------------
+const HEAT = [0, 0, .42, .7, 1];
+// How far a crowd's light reaches, in km, at a few zoom levels. Every piece of street carries its brightness for all of them
+// and the map blends between them, so zooming never makes the light jump.
+const REACH: [number, number][] = [[10.5, .95], [12, .43], [13.5, .19], [15, .105], [17, .062]];
+const SOFT = 2.4;   // neighbours add up a little, but only a packed place makes a street red
+const LIT = new Set(['primary', 'secondary', 'tertiary', 'minor', 'trunk', 'residential', 'unclassified', 'living_street']);   // no highways: nobody is out on the interstate
+const RAMP = { light: ['rgba(240,205,136,0)', 'rgba(240,200,120,.85)', '#ECAE3F', '#E8742A', '#C2391B'], dark: ['rgba(120,96,52,0)', 'rgba(176,132,58,.8)', '#F0B84A', '#FF8A3C', '#FF5630'] };
+type Seg = { a: [number, number][]; big: number };
+const at = (stop: number) => ['get', 'd' + stop];
+const byZoom = (make: (d: unknown) => unknown) => ['interpolate', ['linear'], ['zoom'], ...REACH.flatMap(([z], i) => [z, make(at(i))])] as never;
 
-interface P { x: number; y: number; sx: number; sy: number; g: Group | null; size: number; want: number; ph: number; ax: number; ay: number; }
 export function crowdLayer(map: MlMap, dark: boolean, onChange: () => void): Crowd {
   const calm = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const cv = document.createElement('canvas'); cv.className = 'crowd'; cv.setAttribute('aria-hidden', 'true'); const ctx = cv.getContext('2d')!;
-  const canvases = map.getCanvasContainer(); canvases.insertBefore(cv, canvases.querySelector('.pinlayer'));
-  const art: Record<number, HTMLImageElement> = { 2: shot('2'), 3: shot('3'), 4: shot('4') }, shadow = shot('shadow'); const ready = (i: HTMLImageElement) => i.complete && i.naturalWidth > 0;
-  let spots: Spot[] = [], now: Group[] = [], folk: P[] = [], at = '', last = 0, raf = 0, touched = performance.now(), W = 0, H = 0, dpr = 1, serial = 0;
+  let spots: Spot[] = [], now: Group[] = [], sigAt = '', roads: Seg[] = [], roadsAt = '', slot = 0, timer = 0, bye = 0, lit = false;
 
-  // Who stands together at this zoom. Worked out from places on the earth, so moving the map never changes the answer.
+  // Who belongs together at this zoom. Worked out from places on the earth, so moving the map never changes the answer.
   const gather = (z: number): Group[] => {
     const world = 2 ** z, near = z >= NEAR, units = new Map<string, { name?: string; list: Spot[]; w: number }>();
     for (const s of spots) { const a = near ? -1 : areaOf(s), k = a >= 0 ? 'a' + a : s.id; const u = units.get(k) ?? { name: a >= 0 ? AREAS[a][0] : undefined, list: [], w: 0 }; u.list.push(s); u.w += WEIGH[s.step]; units.set(k, u); }
-    const out: (Group & { w: number; x: number; y: number })[] = []; const reach = z >= 16 ? 26 : near ? 58 : 60;
+    const out: (Group & { x: number; y: number })[] = []; const reach = near ? 18 : 60;
     [...units.entries()].map(([key, u]) => { u.list.sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : 1)); return { key, ...u, name: u.list.length > 1 ? u.name : undefined }; }).sort((a, b) => b.w - a.w || b.list[0].weight - a.list[0].weight || (a.key < b.key ? -1 : 1)).forEach(u => {
       const L = u.list[0], sum = u.list.reduce((n, s) => n + WEIGH[s.step], 0), lng = u.name ? u.list.reduce((n, s) => n + s.lng * WEIGH[s.step], 0) / sum : L.lng, lat = u.name ? u.list.reduce((n, s) => n + s.lat * WEIGH[s.step], 0) / sum : L.lat, x = mx(lng) * world, y = my(lat) * world;
       const into = out.find(o => Math.hypot(o.x - x, (o.y - y) * 1.15) < reach);
       if (into) { u.list.forEach(s => into.ids.add(s.id)); into.w += u.w; into.step = Math.max(into.step, L.step); if (!into.name && u.name) into.name = u.name; return; }
-      out.push({ key: u.name ? u.key : L.id, name: u.name, lead: L.id, ids: new Set(u.list.map(s => s.id)), lng, lat, x, y, step: Math.max(...u.list.map(s => s.step)), w: u.w, n: 0, up: 0, half: 0, down: 0 });
+      out.push({ key: u.name ? u.key : L.id, name: u.name, lead: L.id, ids: new Set(u.list.map(s => s.id)), lng, lat, x, y, step: Math.max(...u.list.map(s => s.step)), w: u.w });
     });
-    const k = z < 11.5 ? .86 : 1;
-    for (const o of out) { o.n = o.step === 4 ? (o.w >= 25 ? 12 : 7) : o.step === 3 ? 5 : 3; const f = FORMS[o.n], deep = (f.length - 1) / 2 * DY * k; o.half = Math.max(...f) / 2 * DX * k + 2; o.up = deep + 35 * k; o.down = deep + 5; }
     return out;
   };
-  
-  const seat = (g: Group, i: number) => SEATS[g.n][i];
-  const scale = () => map.getZoom() < 11.5 ? .86 : 1;
   const regroup = (force = false) => {
-    const z = Math.floor(map.getZoom() * 3) / 3, edge = map.getZoom() >= NEAR; const k = Math.max(edge ? NEAR : 0, edge ? z : Math.min(z, NEAR - .01)); const sig = k.toFixed(2); if (!force && sig === at) return; at = sig;
-    const next = gather(k); const spot = new Map(folk.map(p => [p, { x: p.ax + p.x, y: p.ay + p.y }]));
-    const free = new Set(folk), old = now; now = next; const out: P[] = [];
-    // The same people stay with their group; the rest walk to wherever they are needed next.
-    const take = (g: Group, i: number, p: P | undefined, a: { x: number; y: number }) => { const [sx, sy] = seat(g, i); if (p) { free.delete(p); const c = spot.get(p)!; Object.assign(p, { x: c.x - a.x, y: c.y - a.y, sx, sy, g, want: 1, ax: a.x, ay: a.y }); out.push(p); } else { const n = serial++; out.push({ x: sx, y: sy, sx, sy, g, size: calm ? 1 : 0, want: 1, ph: (n * 2.399) % 6.283, ax: a.x, ay: a.y }); } };
-    const todo: [Group, number, { x: number; y: number }][] = [];
-    for (const g of next) { const a = map.project([g.lng, g.lat]); const mine = folk.filter(p => free.has(p) && p.want && p.g && p.g.key === g.key); for (let i = 0; i < g.n; i++) if (mine[i]) take(g, i, mine[i], a); else todo.push([g, i, a]); }
-    for (const [g, i, a] of todo) { let best: P | undefined, bd = 150; if (old.length && g.n) for (const p of free) { if (!p.want) continue; const c = spot.get(p)!, d = Math.hypot(c.x - a.x, c.y - a.y); if (d < bd) { bd = d; best = p; } } take(g, i, best, a); }
-    free.forEach(p => { p.want = 0; out.push(p); }); folk = out; onChange();
+    const zoom = map.getZoom(), z = Math.floor(zoom * 3) / 3, k = zoom >= NEAR ? Math.max(NEAR, z) : Math.min(z, NEAR - .01), sig = k.toFixed(2); if (!force && sig === sigAt) return; sigAt = sig; now = gather(k); onChange();
   };
-  const fit = () => { const c = map.getContainer(); W = c.clientWidth; H = c.clientHeight; dpr = Math.min(3, window.devicePixelRatio || 1); cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.width = W + 'px'; cv.style.height = H + 'px'; };
-  const draw = () => {
-    const t = performance.now(), dt = Math.min(.08, (t - (last || t)) / 1000); last = t; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.imageSmoothingQuality = 'high'; ctx.clearRect(0, 0, W, H); if (!folk.length) return;
-    const pos = new Map<Group, { x: number; y: number }>(), k = scale(); const spotOf = (g: Group) => { let p = pos.get(g); if (!p) { const q = map.project([g.lng, g.lat]); p = { x: q.x, y: q.y }; pos.set(g, p); } return p; };
-    const walk = calm ? 1 : 1 - Math.exp(-dt * 5.5), beat = calm ? 0 : t / 1000 * Math.PI * 1.9;
-    for (const p of folk) { p.x += (p.sx - p.x) * walk; p.y += (p.sy - p.y) * walk; p.size += (p.want - p.size) * (calm ? 1 : 1 - Math.exp(-dt * 9)); if (p.g) { const a = spotOf(p.g); p.ax = a.x; p.ay = a.y; } }
-    folk = folk.filter(p => p.want || p.size > .03);
-    // the ground they stand on: light spilling out at night, a soft shade by day
-    for (const g of now) { const a = spotOf(g); if (a.x < -120 || a.x > W + 120 || a.y < -90 || a.y > H + 120) continue; const r = g.half * (dark ? 1.75 : 1.18); ctx.save(); ctx.translate(a.x, a.y + 1); ctx.scale(1, .56); const f = ctx.createRadialGradient(0, 0, 0, 0, 0, r); if (dark) { f.addColorStop(0, `rgba(255,190,96,${.16 + g.step * .07})`); f.addColorStop(1, 'rgba(255,190,96,0)'); } else { f.addColorStop(0, 'rgba(70,52,26,.12)'); f.addColorStop(.6, 'rgba(70,52,26,.06)'); f.addColorStop(1, 'rgba(70,52,26,0)'); } ctx.fillStyle = f; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill(); ctx.restore(); }
-    folk.sort((a, b) => a.ay + a.y - b.ay - b.y);
-    for (const p of folk) {
-      const x = p.ax + p.x * k, y = p.ay + p.y * k; if (x < -20 || x > W + 20 || y < -5 || y > H + 45) continue;
-      const far = Math.hypot(p.sx - p.x, p.sy - p.y), going = far > 5, step = p.g?.step ?? 2;
-      // Still, then a soft ripple runs out from the middle: slow when lively, quicker and higher when packed.
-      const out = Math.hypot(p.sx, p.sy * 1.75), wave = Math.sin(beat * (step === 4 ? .5 : .3) - out * .07); const hop = going ? Math.abs(Math.sin(t / 95 + p.ph)) * 1.4 : Math.max(0, wave) ** 3 * (step === 4 ? 4.2 : step === 3 ? 2.8 : 1.8);
-      const s = p.size * k * (.9 + .2 * Math.min(1, Math.max(0, y / H)));
-      ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * x, dpr * y); ctx.globalAlpha = Math.min(1, p.size * 1.4);
-      // the shadow stays on the ground while the peg lifts
-      if (!ready(art[step])) continue; const a = ctx.globalAlpha; if (ready(shadow)) { ctx.globalAlpha = a * (1 - hop * .09); ctx.drawImage(shadow, -PW / 2, -FOOT, PW, PH); ctx.globalAlpha = a; }
-      ctx.drawImage(art[step], -PW / 2, -FOOT - hop, PW, PH);
+
+  // The roads on screen, cut into short pieces. Map tiles overlap a little at their edges; each piece is kept once, by the tile it lies in.
+  const collect = () => {
+    const step = 7 * 360 / (512 * 2 ** Math.min(15.5, map.getZoom())), out: Seg[] = [];
+    for (const f of map.querySourceFeatures('openmaptiles', { sourceLayer: 'transportation' })) {
+      const c = String(f.properties.class); if (!LIT.has(c) || f.properties.brunnel === 'tunnel') continue; const t = (f as unknown as { _x?: number; _y?: number; _z?: number; _vectorTileFeature?: { _x: number; _y: number; _z: number } }), v = t._vectorTileFeature ?? t as { _x: number; _y: number; _z: number };
+      const n = v._z === undefined ? 0 : 2 ** v._z, mine = (lng: number, lat: number) => !n || (Math.floor(mx(lng) / 512 * n) === v._x && Math.floor(my(lat) / 512 * n) === v._y);
+      const big = c === 'primary' || c === 'secondary' || c === 'trunk' ? 1 : 0, g = f.geometry; const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+      for (const L of lines) { let run: [number, number][] = []; const flush = () => { if (run.length > 1) out.push({ a: run, big }); run = []; };
+        for (let i = 1; i < L.length; i++) { const p = L[i - 1], q = L[i], cuts = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / step)); for (let k = 0; k < cuts; k++) { const A: [number, number] = [p[0] + (q[0] - p[0]) * k / cuts, p[1] + (q[1] - p[1]) * k / cuts], B: [number, number] = [p[0] + (q[0] - p[0]) * (k + 1) / cuts, p[1] + (q[1] - p[1]) * (k + 1) / cuts]; if (!mine((A[0] + B[0]) / 2, (A[1] + B[1]) / 2)) { flush(); continue; } if (!run.length) run.push(A); run.push(B); } }
+        flush(); }
     }
-    ctx.globalAlpha = 1;
+    return out;
   };
-  // While the map moves it draws in step with it; at rest about 24 pictures a second is plenty, and none when nobody is looking.
-  let lastTick = 0; const tick = (t: number) => { raf = requestAnimationFrame(tick); if (!folk.length || document.hidden || map.isMoving() || t - lastTick < 40 || (calm && t - touched > 1500) || t - touched > 120000 || !cv.offsetParent) return; lastTick = t; draw(); };
-  const onRender = () => { regroup(); draw(); }, wake = () => { touched = performance.now(); };
-  fit(); map.on('resize', fit); map.on('render', onRender); map.on('movestart', wake); map.on('touchstart', wake); map.on('mousemove', wake); raf = requestAnimationFrame(tick);
+  const light = () => {
+    const S = spots.map(s => ({ x: s.lng * 98.4, y: s.lat * 110.6, h: HEAT[s.step] ** SOFT })), far = (REACH[0][1] * 2.3) ** 2, K = REACH.map(([, r]) => -SOFT / (2 * r * r)), features: GeoJSON.Feature[] = [];
+    for (const { a, big } of roads) {
+      const mid = a[a.length >> 1], X = mid[0] * 98.4, Y = mid[1] * 110.6, span = Math.max(...[a[0], a[a.length - 1]].map(p => Math.hypot(p[0] * 98.4 - X, p[1] * 110.6 - Y))), near = S.filter(s => (s.x - X) ** 2 + (s.y - Y) ** 2 < (Math.sqrt(far) + span) ** 2); if (!near.length) continue;
+      let run: [number, number][] = [], was: number[] | null = null; const flush = () => { if (run.length > 1 && was) features.push({ type: 'Feature', properties: { big, ...Object.fromEntries(was.map((d, i) => ['d' + i, d])) }, geometry: { type: 'LineString', coordinates: run } }); run = []; was = null; };
+      for (let i = 1; i < a.length; i++) {
+        const x = (a[i - 1][0] + a[i][0]) / 2 * 98.4, y = (a[i - 1][1] + a[i][1]) / 2 * 110.6, sum = K.map(() => 0); for (const s of near) { const q = (s.x - x) ** 2 + (s.y - y) ** 2; if (q > far) continue; for (let k = 0; k < K.length; k++) sum[k] += s.h * Math.exp(q * K[k]); }
+        const d = sum.map(v => Math.round(Math.min(1, v ** (1 / SOFT)) * 50) / 50); if (d[0] < .04) { flush(); continue; }
+        if (was && d.some((v, k) => Math.abs(v - was![k]) > .021)) flush(); if (!run.length) { run.push(a[i - 1]); was = d; } run.push(a[i]);
+      }
+      flush();
+    }
+    return features;
+  };
+  const NAMES = ['a', 'b'].map(k => ({ src: 'lit-' + k, glow: 'lit-glow-' + k, core: 'lit-core-' + k }));
+  const ensure = () => {
+    if (map.getLayer(NAMES[1].core)) return true; if (!map.getSource('openmaptiles')) return false; const layers = map.getStyle().layers; let last = -1; layers.forEach((l, i) => { if (l.type === 'line' && 'source-layer' in l && l['source-layer'] === 'transportation') last = i; }); if (last < 0) return false; const before = layers[last + 1]?.id;
+    const C = RAMP[dark ? 'dark' : 'light'], color = byZoom(d => ['interpolate', ['linear'], d, .05, C[0], .2, C[1], .42, C[2], .7, C[3], 1, C[4]]); const wide = (z: number, a: number, b: number) => [z, ['+', a, ['*', ['get', 'big'], b - a]]];
+    const fade = { duration: calm ? 0 : 420, delay: 0 };
+    for (const n of NAMES) {
+      map.addSource(n.src, { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, tolerance: 0 });
+      map.addLayer({ id: n.glow, type: 'line', source: n.src, paint: { 'line-color': color, 'line-opacity': 0, 'line-opacity-transition': fade, 'line-width': ['interpolate', ['linear'], ['zoom'], ...wide(11, 7, 9), ...wide(13.5, 11, 14), ...wide(15, 17, 22), ...wide(17, 30, 40)] as never, 'line-blur': ['interpolate', ['linear'], ['zoom'], ...wide(11, 7, 9), ...wide(13.5, 11, 14), ...wide(15, 17, 22), ...wide(17, 30, 40)] as never } as never }, before);
+      map.addLayer({ id: n.core, type: 'line', source: n.src, layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': color, 'line-opacity': 0, 'line-opacity-transition': fade, 'line-width': ['interpolate', ['exponential', 1.4], ['zoom'], ...wide(10, .7, 1.2), ...wide(12, 1.35, 2.2), ...wide(13.5, 1.6, 3), ...wide(15, 2.6, 4.6), ...wide(17, 6, 10)] as never } as never }, before);
+    }
+    return true;
+  };
+  const show = (n: typeof NAMES[0], on: boolean) => { if (!map.getLayer(n.core)) return; map.setPaintProperty(n.core, 'line-opacity', on ? 1 : 0); map.setPaintProperty(n.glow, 'line-opacity', on ? (dark ? .42 : .3) : 0); };
+  // New light comes up on a second set of lines and the old set goes out after it, so a change is a fade and never a blink.
+  const paint = () => {
+    if (!spots.length) { if (lit) { NAMES.forEach(n => show(n, false)); lit = false; } return; }
+    if (!ensure()) return; const next = NAMES[1 - slot], old = NAMES[slot]; (map.getSource(next.src) as GeoJSONSource).setData({ type: 'FeatureCollection', features: light() }); slot = 1 - slot; lit = true; window.clearTimeout(bye);
+    const up = () => { show(next, true); bye = window.setTimeout(() => { if (NAMES[slot] === next) show(old, false); }, calm ? 60 : 380); }; window.setTimeout(up, 90);
+  };
+  const look = (force = false) => { window.clearTimeout(timer); timer = window.setTimeout(() => {
+    if (map.isMoving()) return; if (!spots.length) { paint(); return; } if (!map.getSource('openmaptiles')) return; if (!map.isSourceLoaded('openmaptiles')) { look(force); return; }
+    const c = map.getBounds(), sig = [map.getZoom().toFixed(1), c.getWest().toFixed(3), c.getNorth().toFixed(3), c.getSouth().toFixed(3)].join(); if (!force && sig === roadsAt) return; if (sig !== roadsAt || !roads.length) { roads = collect(); roadsAt = sig; } paint();
+  }, 60); };
+  const onZoom = () => regroup(), onEnd = () => look(), onIdle = () => { if (!roads.length && spots.length) { roadsAt = ''; look(); } };
+  map.on('zoom', onZoom); map.on('moveend', onEnd); map.on('idle', onIdle);
   return {
-    set(list) { spots = list.filter(s => s.step > 1); wake(); regroup(true); draw(); },
+    set(list) { const next = list.filter(s => s.step > 1), same = next.length === spots.length && next.every((s, i) => s.id === spots[i].id && s.step === spots[i].step); spots = next; regroup(true); if (!same || !map.getLayer(NAMES[0].core)) look(true); },
     groups: () => now,
-    hit(x, y) { const k = scale(); let best: Group | null = null, bd = 1; for (const g of now) { const a = map.project([g.lng, g.lat]); const dx = (x - a.x) / (g.half + 6), dy = (y - (a.y - 14 * k)) / (g.up * .75 + 6), d = Math.hypot(dx, dy); if (d < bd) { bd = d; best = g; } } return best; },
-    remove() { cancelAnimationFrame(raf); map.off('resize', fit); map.off('render', onRender); map.off('movestart', wake); map.off('touchstart', wake); map.off('mousemove', wake); cv.remove(); },
+    hit(x, y) { let best: Group | null = null, bd = 1; for (const g of now) { const a = map.project([g.lng, g.lat]), d = Math.hypot(x - a.x, y - a.y) / (g.name ? 46 : 26); if (d < bd) { bd = d; best = g; } } return best; },
+    remove() { window.clearTimeout(timer); window.clearTimeout(bye); map.off('zoom', onZoom); map.off('moveend', onEnd); map.off('idle', onIdle); },
   };
 }

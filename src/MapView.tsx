@@ -2,7 +2,6 @@ import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import { fogLayer, type FogLayer } from './fog';
 import { planPins, type PinPlan } from './pins';
-import { ownPhoto } from './photos';
 import { crowdLayer, NEAR, type Crowd, type Group } from './crowd';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import BASEMAPS from './basemaps.json';
@@ -13,7 +12,7 @@ import type { Ring } from './area';
 const STYLE = { light: 'https://tiles.openfreemap.org/styles/positron', dark: 'https://tiles.openfreemap.org/styles/dark' };
 
 // Frame every venue in the city, leaving room for the controls on top and the friends card below.
-const TILT = 36;   // the map leans back a little, so people and buildings stand on it
+const TILT = 0;   // seen straight from above, like a city from a plane
 // FOMO's own colours over the plain street map: warm paper by day, warm ink by night.
 const PAINT = {
   light: { ground: '#F4EFE4', soft: '#EFE9DB', park: '#E8E8D3', water: '#CFDDDC', road: '#FFFFFF', lane: '#FBF8F0', edge: '#E7DECB', label: '#6E6958', halo: '#F8F4EA', build: '#DDD3BE' },
@@ -69,32 +68,30 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
   const crowd = useRef<Crowd | null>(null);
   const tags = useRef(new Map<string, { el: HTMLElement; mk: maplibregl.Marker; g: Group; sig: string; lift: number; dx?: number; dy?: number }>());   // neighborhood names, zoomed out
   const faces = useRef(friendsAt); faces.current = friendsAt;
-  // Names sit above the heads of the crowd they belong to. Once the map has come to rest, the busier place keeps its name,
-  // the other shrinks to its icon or steps back. Never while moving.
+  // Once the map has come to rest, the busier place keeps its name, the other shrinks to its icon or steps back. Never while moving.
   const rank = useRef<{ id: string; w: number; score: number; always: boolean; friends: number }[]>([]); const resting = useRef(0);
   const top = (r: { el: HTMLElement; lift: number; dx?: number; dy?: number }) => { const c = r.el.querySelector<HTMLElement>('.up3'); if (c) c.style.transform = r.lift || r.dx || r.dy ? `translate(${r.dx ?? 0}px, ${(r.dy ?? 0) - r.lift}px)` : ''; };
   const settle = () => { window.clearTimeout(resting.current); resting.current = window.setTimeout(() => {
     const m = map.current; if (!m) return; if (m.isMoving()) { settle(); return; }
-    const placed: number[][] = [], bodies: number[][] = []; const H = m.getContainer().clientHeight, W = m.getContainer().clientWidth;
+    const placed: number[][] = []; const H = m.getContainer().clientHeight, W = m.getContainer().clientWidth;
     const over = (list: number[][], b: number[]) => list.some(q => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
-    const groups = crowd.current?.groups() ?? [], lead = new Map(groups.filter(g => !g.name).map(g => [g.lead, g])), inside = new Map<string, Group>(); groups.forEach(g => g.ids.forEach(id => inside.set(id, g)));
-    for (const g of groups) { const p = m.project([g.lng, g.lat]); bodies.push([p.x - g.half * .8, p.y - g.up * .8, p.x + g.half * .8, p.y + g.down * .5]); }
-    // Neighborhood names first, busiest first: over their crowd, or under it when that spot is taken.
-    [...tags.current.values()].sort((a, b) => b.g.n - a.g.n).forEach(t => {
-      const p = m.project(t.mk.getLngLat()); if (p.x < -200 || p.x > W + 200 || p.y < -200 || p.y > H + 300) return; const w = t.el.offsetWidth, own = groups.indexOf(t.g), others = bodies.filter((_, i) => i !== own);
-      const spot = (dy: number, dx = 0) => [p.x + dx - w / 2 + 4, p.y + dy - 20, p.x + dx + w / 2 - 4, p.y + dy + 20]; const ups = -t.g.up - 21, low = t.g.down + 21, side = t.g.half + w / 2 - 6;
-      const tries: [number, number][] = [[ups, 0], [low, 0], [ups, 34], [ups, -34], [low, 34], [low, -34], [-14, side], [-14, -side]]; const seen = ([dy, dx]: [number, number]) => { const q = spot(dy, dx); return q[0] > 4 && q[2] < W - 4; }; const ok = tries.find(q => seen(q) && !over(placed, spot(...q)) && !over(others, spot(...q))) ?? tries.find(([dy, dx]) => !over(placed, spot(dy, dx)) && !over(others, spot(dy, dx))) ?? tries.find(([dy, dx]) => !over(placed, spot(dy, dx)));
+    const groups = crowd.current?.groups() ?? [], inside = new Map<string, Group>(); groups.forEach(g => g.ids.forEach(id => inside.set(id, g)));
+    // Neighborhood names first, busiest first, just off the brightest part so the lit streets stay in view.
+    [...tags.current.values()].sort((a, b) => b.g.w - a.g.w).forEach(t => {
+      const p = m.project(t.mk.getLngLat()); if (p.x < -200 || p.x > W + 200 || p.y < -200 || p.y > H + 300) return; const w = t.el.offsetWidth;
+      const spot = (dy: number, dx = 0) => [p.x + dx - w / 2 + 2, p.y + dy - 18, p.x + dx + w / 2 - 2, p.y + dy + 18];
+      const tries: [number, number][] = [[-34, 0], [34, 0], [-34, 40], [-34, -40], [34, 40], [34, -40], [0, w / 2 + 22], [0, -w / 2 - 22], [-58, 0], [58, 0]]; const seen = (b: number[]) => b[0] > 4 && b[2] < W - 4; const ok = tries.find(q => seen(spot(...q)) && !over(placed, spot(...q))) ?? tries.find(q => !over(placed, spot(...q)));
       t.el.classList.toggle('under', !ok); if (!ok) return; t.lift = -ok[0]; t.dx = ok[1]; top(t); placed.push(spot(...ok)); t.el.style.zIndex = String(500 - placed.length);
     });
+    const far = m.getZoom() < NEAR && groups.length > 0;
     for (const it of rank.current) {
       const r = pins.current.get(it.id); if (!r || !r.on) continue; const p = m.project(r.mk.getLngLat()); if (p.x < -200 || p.x > W + 200 || p.y < -200 || p.y > H + 300) continue;
-      const mine = lead.get(it.id), home = inside.get(it.id); r.lift = mine ? mine.up + 22 + (it.friends ? 21 : 0) : 0;
-      if (home?.name) { r.el.classList.add('under'); r.el.style.zIndex = '0'; continue; }   // it is part of that neighborhood's crowd until you zoom in
-      const box = (named: boolean, face = false, dx = 0, dy = 0) => { const up = it.friends && !face ? 42 : 0, w = face ? 30 + (it.friends - 1) * 26 : named ? it.w : it.friends > 1 ? 62 : 36, h = face ? 32 : named ? 44 : 34, y = p.y - r.lift + dy; return [p.x + dx - w / 2, y - (h + up) / 2, p.x + dx + w / 2, y + (h + up) / 2]; };
-      // A crowd's own name goes over its heads, or under its feet when a neighbour is standing there.
-      const own = mine ? groups.indexOf(mine) : -1, rest = mine ? bodies.filter((_, i) => i !== own) : bodies;
-      if (mine && (over(placed, box(r.named)) || over(rest, box(r.named)))) { const was = r.lift; r.lift = -(mine.down + 24 + (it.friends ? 21 : 0)); if (over(placed, box(r.named)) || over(rest, box(r.named))) r.lift = was; }
-      const hit = (b: number[]) => over(placed, b) || (!mine && over(bodies, b));
+      const home = inside.get(it.id); r.lift = 0;
+      // Zoomed out while places are busy, only the crowd speaks: quiet places wait until you are closer. Your favorites stay.
+      if (home?.name || (far && !home && !it.always)) { r.el.classList.add('under'); r.el.style.zIndex = '0'; continue; }
+      const crew = it.friends ? 12 + it.friends * 18 : 0;
+      const box = (named: boolean, face = false, dx = 0, dy = 0) => { const w = face ? crew : named ? it.w + Math.max(0, crew - 26) : Math.max(30, crew), h = named && !face ? 36 : 30, y = p.y + dy; return [p.x + dx - w / 2, y - h / 2, p.x + dx + w / 2, y + h / 2]; };
+      const hit = (b: number[]) => over(placed, b);
       let mini = false, under = false, face = false, dx = 0, dy = 0, b = box(r.named);
       if (hit(b)) {
         mini = r.named; b = box(false); under = !it.always && hit(b);
@@ -113,15 +110,26 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     tags.current.forEach((t, k) => { if (!want.has(k)) { t.mk.remove(); tags.current.delete(k); } });
     want.forEach((g, k) => {
       const fr = [...g.ids].flatMap(id => faces.current[id] ?? []), level = LEVELS[g.step - 1], sig = g.name + level + fr.map(f => f.i + (f.a ?? '')).join(); let t = tags.current.get(k);
-      if (!t) { const el = document.createElement('button'); el.className = 'pin area'; t = { el, mk: new maplibregl.Marker({ element: el }).setLngLat([g.lng, g.lat]).addTo(m), g, sig: '', lift: g.up + 21 }; tags.current.set(k, t); (m.getCanvasContainer().querySelector('.pinlayer') ?? m.getCanvasContainer()).appendChild(el); const mk = t; el.onclick = e => { e.stopPropagation(); visit(mk.g); }; requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in'))); }
+      if (!t) { const el = document.createElement('button'); el.className = 'pin area'; t = { el, mk: new maplibregl.Marker({ element: el }).setLngLat([g.lng, g.lat]).addTo(m), g, sig: '', lift: 34 }; tags.current.set(k, t); (m.getCanvasContainer().querySelector('.pinlayer') ?? m.getCanvasContainer()).appendChild(el); const mk = t; el.onclick = e => { e.stopPropagation(); visit(mk.g); }; requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in'))); }
       t.g = g; t.mk.setLngLat([g.lng, g.lat]);
-      if (t.sig !== sig) { t.sig = sig; t.el.dataset.level = level; t.el.setAttribute('aria-label', `${g.name}, ${level}${fr.length ? `, ${fr.length} ${fr.length === 1 ? 'friend' : 'friends'} there` : ''}`); t.el.innerHTML = '<span class="up3"><span class="tagline"><span class="who"></span><span class="txt"><b></b><small></small></span></span></span>'; const who = t.el.querySelector('.who')!; fr.slice(0, 3).forEach(f => { const a = document.createElement('span'); a.className = 'avatar' + (f.a ? ' photo' : ''); if (f.a) a.style.backgroundImage = `url(${f.a})`; else a.textContent = f.i; who.appendChild(a); }); if (!fr.length) who.remove(); t.el.querySelector('b')!.textContent = g.name!; t.el.querySelector('small')!.textContent = level + (fr.length > 3 ? ` · ${fr.length} friends` : ''); }
+      if (t.sig !== sig) { t.sig = sig; t.el.dataset.level = level; t.el.setAttribute('aria-label', `${g.name}, ${level}${fr.length ? `, ${fr.length} ${fr.length === 1 ? 'friend' : 'friends'} there` : ''}`); t.el.innerHTML = '<span class="up3"><span class="tagline"><span class="txt"><b></b><small></small></span></span></span>'; t.el.querySelector('b')!.textContent = g.name!; t.el.querySelector('small')!.textContent = level + (fr.length ? ` · ${fr.length} ${fr.length === 1 ? 'friend' : 'friends'}` : ''); }
       top(t);
     });
-    settle();
+    hush([...want.values()].map(g => g.name!.toLowerCase())); settle();
+  };
+  // While a neighborhood carries our name, the street map's own copy of it steps aside.
+  const hushed = useRef({ sig: '', was: new Map<string, unknown>() });
+  const hush = (names: string[]) => {
+    const m = map.current, h = hushed.current; if (!m) return; const list = names.length ? [...names, 'tampa', ...(names.some(n => /st\. pete/.test(n)) ? ['saint petersburg', 'st. petersburg'] : [])] : [], sig = list.join(); if (sig === h.sig) return; h.sig = sig;
+    for (const l of m.getStyle().layers) { if (l.type !== 'symbol' || l['source-layer'] !== 'place') continue; if (!h.was.has(l.id)) h.was.set(l.id, l.filter); const f = h.was.get(l.id); try { m.setFilter(l.id, (list.length ? ['all', ...(f ? [f] : []), ['!', ['in', ['downcase', ['coalesce', ['get', 'name:en'], ['get', 'name'], '']], ['literal', list]]]] : f ?? null) as never); } catch { /* an older style of filter: leave that label be */ } }
   };
   const meMark = useRef<maplibregl.Marker | null>(null);
   const layout = useRef<() => void>(() => {});
+  // The first time places are busy, the map frames where the action is, unless you have already started moving it yourself.
+  const opened = useRef(false); const open = useRef(() => {}); open.current = () => {
+    const m = map.current; if (!m || opened.current || m.getZoom() >= NEAR) return; const c = m.getCenter(), near = (crowd.current?.groups() ?? []).filter(g => Math.hypot((g.lng - c.lng) * .88, g.lat - c.lat) < .11).sort((a, b) => b.w - a.w).slice(0, 4); if (!near.length) return; opened.current = true;
+    const b = new maplibregl.LngLatBounds(); near.forEach(g => b.extend([g.lng, g.lat])); const cam = m.cameraForBounds(b, { padding: { top: 290, bottom: 230, left: 56, right: 56 }, maxZoom: 12.6 }); if (cam?.center) m.easeTo({ center: cam.center, zoom: Math.max(12.05, Number(cam.zoom ?? 12.05)), duration: 1200, essential: true });
+  };
   const pick = useRef(onPick); pick.current = onPick;
   const lockTap = useRef(onLocked); lockTap.current = onLocked;
   const lockLayout = useRef<() => void>(() => {});
@@ -158,8 +166,8 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       lockLayout.current();
       // The shade layer: a second, picture-only map that follows the first one's every move.
     } catch { return; } // no WebGL: the list view still works
-    map.current = m; m.on('moveend', settle);
-    // Tapping the people works like tapping their name.
+    map.current = m; m.on('moveend', settle); m.on('movestart', e => { if ((e as { originalEvent?: unknown }).originalEvent) opened.current = true; });
+    // Tapping the lit streets works like tapping the name.
     m.on('click', e => { const g = crowd.current?.hit(e.point.x, e.point.y); if (!g) return; if (g.name) visit(g); else pick.current(g.lead); });
     // If the base map cannot load (offline, blocked), fall back to a plain ground so the glow and venues still show.
     let fellBack = false;
@@ -175,7 +183,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       });
       m.setStyle({ version: 8, sources, layers });
     });
-    return () => { fog.current = null; crowd.current?.remove(); crowd.current = null; tags.current.forEach(t => t.mk.remove()); tags.current.clear(); meMark.current = null; pins.current.forEach(r => r.mk.remove()); pins.current.clear(); m.remove(); map.current = null; };
+    return () => { fog.current = null; crowd.current?.remove(); crowd.current = null; tags.current.forEach(t => t.mk.remove()); tags.current.clear(); hushed.current = { sig: '', was: new Map() }; meMark.current = null; pins.current.forEach(r => r.mk.remove()); pins.current.clear(); m.remove(); map.current = null; };
   }, [dark]);
 
   // Changing city glides the map there.
@@ -194,13 +202,10 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
         const count = later ? v.goingTonight : v.hereNow;
         const level = levelFor(count);
         const fav = !!favs?.has(v.id);
-        b.classList.toggle('quiet', level === 'Quiet'); b.classList.toggle('fav', fav);
+        b.classList.toggle('quiet', level === 'Quiet'); b.classList.toggle('fav', fav); b.classList.toggle('pals', !!friendsAt[v.id]?.length);
         b.setAttribute('aria-label', v.name);
         b.dataset.level = level;
         b.innerHTML = '<span class="up3"><span class="who"></span><span class="tagline"><span class="ic">' + (fav ? HEART : v.tonight || eventInfo?.[v.id] ? TYPE_ICON.event : TYPE_ICON[v.type]) + '</span><span class="txt"><b></b><small></small></span></span></span>';
-        // A place with a crowd shows its own picture; a favorite keeps its heart.
-        const ph = !fav && levelStep(level) >= 3 ? ownPhoto(v) : null; const ic = b.querySelector<HTMLElement>('.ic')!; ic.classList.toggle('pic', !!ph);
-        if (ph) { const im = new Image(); im.referrerPolicy = 'no-referrer'; im.onload = () => { ic.innerHTML = ''; ic.appendChild(im); }; im.onerror = () => ic.classList.remove('pic'); im.src = ph.url; im.alt = ''; }
         // Close friends at this venue appear on the map as avatars, tied to the venue and never to an exact position.
         const who = b.querySelector('.who')!;
         (friendsAt[v.id] ?? []).forEach(fr => { const a = document.createElement('span'); a.className = 'avatar' + (fr.a ? ' photo' : ''); if (fr.a) a.style.backgroundImage = `url(${fr.a})`; else a.textContent = fr.i; who.appendChild(a); });
@@ -211,7 +216,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       // What earns a place on a crowded map: how busy it is, friends there, an event that night, then clubs.
       const input = venues.map(v => {
         const count = later ? v.goingTonight : v.hereNow; const level = levelFor(count); const nf = (friendsAt[v.id] ?? []).length; const ev = !!(v.tonight || eventInfo?.[v.id]);
-        return { id: v.id, lng: v.lng, lat: v.lat, always: nf > 0 || !!favs?.has(v.id), busy: level !== 'Quiet', event: ev, w: Math.min(240, 62 + v.name.length * 7.4), h: (nf ? 88 : 46) * 1.5,   // the map leans back, so places above one another sit closer on screen
+        return { id: v.id, lng: v.lng, lat: v.lat, always: nf > 0 || !!favs?.has(v.id), busy: level !== 'Quiet', event: ev, w: Math.min(240, 62 + v.name.length * 7.4), h: 40,
           score: levelStep(level) * 100 + count + nf * 60 + (ev ? 40 : 0) + (v.type === 'club' || v.type === 'afters' || v.type === 'event' ? 15 : 0) };
       });
       const key = input.map(p => `${p.id}:${p.score}:${p.always ? 1 : 0}${p.event ? 1 : 0}:${p.lng},${p.lat}`).join(';');
@@ -256,7 +261,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
       };
       layout.current();
       if (!crowd.current) crowd.current = crowdLayer(m, dark, () => nameAreas());
-      spotsRef.current = venues.map((v, i) => ({ id: v.id, lng: v.lng, lat: v.lat, step: levelStep(levelFor(later ? v.goingTonight : v.hereNow)), weight: input[i].score })); crowd.current.set(spotsRef.current); settle();
+      spotsRef.current = venues.map((v, i) => ({ id: v.id, lng: v.lng, lat: v.lat, step: levelStep(levelFor(later ? v.goingTonight : v.hereNow)), weight: input[i].score })); crowd.current.set(spotsRef.current); settle(); open.current();
     };
     const safe = () => { try { draw(); } catch { /* style swapped mid-draw; the next styledata redraws */ } };
     if (m.isStyleLoaded()) safe();

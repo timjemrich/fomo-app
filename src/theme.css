@@ -321,10 +321,13 @@ div.search { padding-right: 8px; }
 .part { display: flex; flex-direction: column; gap: 16px; } .part + .part { margin-top: 14px; }
 .part > h2 { font-family: var(--serif); font-size: 24px; font-weight: 600; letter-spacing: -.4px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 
-/* Crowds are people (Dec 27): they stand on their own canvas, under the names */
-.map .crowd { position: absolute; left: 0; top: 0; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, transparent calc(env(safe-area-inset-top) + 130px), #000 calc(env(safe-area-inset-top) + 205px)); mask-image: linear-gradient(to bottom, transparent calc(env(safe-area-inset-top) + 130px), #000 calc(env(safe-area-inset-top) + 205px)); }
-.pin.area .tagline { padding: 7px 14px 7px 14px; border-radius: 22px; gap: 9px; } .pin.area .txt { align-items: center; } .pin.area b { font-size: 15px; } .pin.area small { color: var(--crowd); } .pin.area[data-level='Packed'] small, .pin.area[data-level='Busy'] small { color: var(--hot); }
-.pin.area .who { margin: 0 0 0 -8px; } .pin.area .who .avatar { width: 28px; height: 28px; font-size: 11px; } .pin.area .who + .txt { align-items: flex-start; }
+/* Names on the map are lettering, not buttons in boxes: the lit streets do the talking (Dec 27) */
+.pin { --halo: 0 0 2px var(--ground), 0 0 2px var(--ground), 0 0 3px var(--ground), 0 0 5px var(--ground), 0 0 9px var(--ground), 0 0 9px var(--ground); }
+.pin .up3 { flex-direction: row; gap: 5px; } .pin .tagline, .pin.dot .tagline, .pin.mini .tagline { padding: 0; gap: 6px; background: none; border: 0; box-shadow: none; } .pin.dot .tagline, .pin.mini .tagline { gap: 0; }
+.pin b { font-size: 15px; letter-spacing: -.2px; text-shadow: var(--halo); } .pin small { font-size: 12px; text-shadow: var(--halo); } .pin .txt { overflow: visible; } .pin.dot .txt, .pin.mini .txt { overflow: hidden; }
+.pin .ic, .pin.dot .ic { width: 24px; height: 24px; box-shadow: 0 0 0 2px var(--ground); } .pin .ic svg { width: 14px; height: 14px; } .pin.quiet .ic { border: 0; background: var(--surface); box-shadow: 0 0 0 1px var(--border), 0 1px 3px rgba(38,36,29,.14); }
+.pin .who { margin: 0; } .pin .who .avatar { width: 28px; height: 28px; font-size: 11px; border-width: 2px; } .pin .who .avatar + .avatar { margin-left: -10px; } .pin.pals .ic { display: none; } .pin:not(.pals) .who { display: none; }
+.pin.area { padding: 8px 10px; } .pin.area .txt { align-items: center; } .pin.area b { font-size: 17px; } .pin.area small { font-size: 12.5px; color: var(--crowd); } .pin.area[data-level='Packed'] small, .pin.area[data-level='Busy'] small { color: var(--hot); }
 
 /* Discover (Dec 27): a deck of the day under a moving sky */
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
