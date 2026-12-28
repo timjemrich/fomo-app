@@ -278,7 +278,7 @@ export default function MapView({ venues, later, dark, onPick, friendsAt, city, 
     const put = () => {
       try {
         if (m.getLayer('fog')) { fog.current?.setHoles(holes.current); return; }
-        fog.current = fogLayer('fog', dark ? [0, 0, 0] : [0xDD / 255, 0xD5 / 255, 0xC3 / 255], dark ? 0.5 : 0.8, holes.current);
+        fog.current = fogLayer('fog', dark ? [0, 0, 0] : [0x2B / 255, 0x2A / 255, 0x20 / 255], 0.5, holes.current);
         m.addLayer(fog.current);
       } catch { /* style still loading: the next styledata tries again */ }
     };
