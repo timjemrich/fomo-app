@@ -307,30 +307,31 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
   useEffect(() => { if (pos) report(); }, [!!pos]);
   const locate = () => { tap(); if (pos) setFocus(f => ({ ...pos, n: (f?.n ?? 0) + 1 })); else { setNote(loc === 'denied' ? 'Location is off for FOMO. Turn it on in your settings.' : 'Finding you…'); startLocation(); } };
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 6000); return () => clearTimeout(t); }, [note]);
-  const nightPhoto = (v: Venue) => { const e = events.find(x => x.id === picked?.event) ?? events.find(x => x.venueId === v.id && x.day === api.localDay()); return e && e.venueId === v.id ? eventPhoto(e) : venuePhoto(v); };
-  const checkIn = (v: Venue) => {
-    tap();
+  // One idea, one action: checking in means "I plan to go", for today, tomorrow or any day, wherever the button is.
+  // It goes on my calendar, close friends see it, and walking in on that day earns the entry. Tapping again takes it back.
+  const isIn = (id: string, o: number) => !!plans[`${id}@${o}`] || (o === 0 && hereAt === id);
+  const checkIn = (v: Venue, o: number, ev?: EventItem | null) => {
+    tap(); const on = !isIn(v.id, o), iso = api.localDay(o), key = `${v.id}@${o}`; const e = ev ?? events.find(x => x.venueId === v.id && x.day === iso);
+    const celebrate = () => {
+      if (o === 0 && atVenue === v.id) { setNote(`Checked in at ${v.name}.`); return; }
+      setOpen(null); setMoment({ stage: 'going', venue: v.name, title: ev?.title, kind: v.kind, when: o, photo: e ? eventPhoto(e) : venuePhoto(v), perk: demo ? PERKS[v.id.length % 3 + (v.type === 'club' ? 0 : 1)] ?? PERKS[1] : undefined });
+    };
     if (L) {
-      if (hereAt === v.id) { run(() => api.leave()); return; }
       (async () => {
         try {
-          await api.checkIn(v.id); await refresh();
-          if (atVenue === v.id) setNote(`Checked in at ${v.name}.`); else { setOpen(null); setMoment({ stage: 'going', venue: v.name, kind: v.kind, photo: nightPhoto(v) }); }
-          report();
-        } catch (e) { setErr(e instanceof Error ? e.message : 'That did not go through. Try again.'); }
+          if (on) { if (!o) await api.checkIn(v.id); await api.setPlan(v.id, iso, true); } else { await api.setPlan(v.id, iso, false); if (!o && hereAt === v.id) await api.leave(); }
+          await refresh(); if (on) { celebrate(); if (!o) report(); }
+        } catch (x) { setErr(x instanceof Error ? x.message : 'That did not go through. Try again.'); }
       })();
+      return;
     }
-    else if (hereAt === v.id) { setHereAt(null); return; }
-    if (demo) { setHereAt(v.id); setOpen(null); setMoment({ stage: 'going', venue: v.name, kind: v.kind, photo: nightPhoto(v), perk: PERKS[v.id.length % 3 + (v.type === 'club' ? 0 : 1)] ?? PERKS[1] }); return; }
-    if (!L) { setHereAt(v.id); setNightDays(d => { const t = api.localDay() + '|' + v.id; const next = d.includes(t) ? d : [...d, t]; save('entries', next); return next; }); }
+    setPlans(m => ({ ...m, [key]: on })); if (!o) setHereAt(on ? v.id : hereAt === v.id ? null : hereAt); if (!on) return; celebrate();
+    if (demo || o) return;
+    setNightDays(d => { const t = iso + '|' + v.id; const next = d.includes(t) ? d : [...d, t]; save('entries', next); return next; });
     const line = `${v.name} · ${city.name} · ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
     setNights(n => { const next = [line, ...n.filter(x => x !== line)].slice(0, 30); save('nights', next); return next; });
   };
-  // "I'm in" on a Discover card: today it checks you in as going, another day it goes on your calendar. Tapping again undoes it.
-  const imIn = (e: EventItem) => {
-    const o = Math.max(0, offsetOf(e.day)), v = allVenues.find(x => x.id === e.venueId); if (!v) return; if (!o) { checkIn(v); return; }
-    tap(); const key = `${v.id}@${o}`, on = !plans[key]; if (L) run(() => api.setPlan(v.id, e.day, on)); else setPlans(p => ({ ...p, [key]: on })); if (on) setNote(`You're in. ${e.title} is on your calendar.`);
-  };
+  const imIn = (e: EventItem) => { const v = allVenues.find(x => x.id === e.venueId); if (v) checkIn(v, Math.max(0, offsetOf(e.day)), e); };
   // Demo: walking in. The entry is counted here on this phone only.
   const arrive = () => { const id = hereAt; if (!id || !moment) return; setNightDays(d => { const t = api.localDay() + '|' + id; return d.includes(t) ? d : [...d, t]; }); setAtVenue(id); setVerified(true); setMoment({ ...moment, stage: 'in' }); };
   const tellFriends = async (text: string) => { tap(); try { if (navigator.share) { await navigator.share({ title: 'FOMO', text, url: SITE }); return; } } catch { return; } try { await navigator.clipboard.writeText(`${text} ${SITE}`); setNote('Copied. Paste it to your friends.'); } catch { setNote(text); } };
@@ -497,7 +498,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
                   <button className="chip filter" aria-pressed={cat === 'all'} onClick={() => { tap(); setCalCat('all'); }}>All<span>{dayAll.length}</span></button>
                   {kinds.map(([c, n]) => <button key={c} className="chip filter" aria-pressed={cat === c} onClick={() => { tap(); setCalCat(c); }}>{CATS[c]}<span>{n}</span></button>)}
                 </div>}
-                {dayPlans.length === 0 && dayEvents.length === 0 && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>Nothing on this day yet. Pick a spot on the map and tap "I'm going".</p>}
+                {dayPlans.length === 0 && dayEvents.length === 0 && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>Nothing on this day yet. Pick a spot on the map and check in for that day.</p>}
                 {dayPlans.map(p => { const e = events.find(x => x.venueId === p.venue_id && x.day === calDay); return (
                   <button key={'p' + p.venue_id} className="card vrow going" onClick={() => goTo(p.city, p.venue_id, calDay)}>
                     <span className="row" style={{ gap: 8 }}><span className="tag on">Going</span>{e && <span className="muted" style={{ fontSize: 13, marginLeft: 'auto' }}>{e.time}</span>}</span>
@@ -630,7 +631,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </div>
       )}
 
-      {tab === 'discover' && <Discover isIn={e => { const o = Math.max(0, offsetOf(e.day)); return o ? !!plans[`${e.venueId}@${o}`] : hereAt === e.venueId; }} onIn={imIn} events={events} today={api.localDay()} ready={!L || !!liveEvents[city.id]} openLink={u => { tap(); openLink(u); }} onIdea={i => { tap(); setSheet({ idea: i }); }} onEvent={e => { tap(); goTo(e.city, e.venueId, e.day, e.id, true); }} />}
+      {tab === 'discover' && <Discover isIn={e => isIn(e.venueId, Math.max(0, offsetOf(e.day)))} onIn={imIn} events={events} today={api.localDay()} ready={!L || !!liveEvents[city.id]} openLink={u => { tap(); openLink(u); }} onIdea={i => { tap(); setSheet({ idea: i }); }} onEvent={e => { tap(); goTo(e.city, e.venueId, e.day, e.id, true); }} />}
 
       <nav className="tabbar" aria-label="Main">
         {([['explore', 'Explore', Icon.map], ['discover', 'Discover', Icon.discover], ['plans', 'Calendar', Icon.plans], ['friends', 'Friends', Icon.friends], ['you', 'You', Icon.you]] as const).map(([id, label, icon]) => (
@@ -639,7 +640,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
       </nav>
 
       {venue && (() => {
-        const level = levelFor(venue.hereNow); const fs = friendsAt(venue.id); const here = hereAt === venue.id; const key = `${venue.id}@${day}`; const going = !!plans[key];
+        const level = levelFor(venue.hereNow); const fs = friendsAt(venue.id); const here = today && isIn(venue.id, 0); const going = isIn(venue.id, day);
         const ev = picked && picked.venue === venue.id ? events.find(e => e.id === picked.event) ?? null : null;
         const sameTonight = !!ev && !!venue.tonight && venue.tonight.title === ev.title && ev.day === api.localDay(day);
         return (<>
@@ -648,6 +649,13 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             <button className="handle" aria-label="Close" onClick={() => setOpen(null)} />
             {(() => { const ph = ev ? eventPhoto(ev) : venuePhoto(venue); return ph && <Pic key={ph.url} p={ph} eager className={'vpic' + (ph.ratio < 1 ? ' poster' : '')}><span /></Pic>; })()}
             <div className="vtitle"><h1>{ev ? ev.title : venue.name}</h1><p className="muted">{ev ? `${dayShort(Math.max(0, offsetOf(ev.day)))} · ${ev.time}` : `${venue.kind} · ${venue.miles} mi away${venue.closes !== 'late' ? ` · Open until ${venue.closes}` : ''}`}</p></div>
+            <div className="col" style={{ gap: 10 }}>
+              {today && L && atVenue === venue.id && <div className="stat herecard"><span className="heredot" aria-hidden="true" /><span className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>You're here</span><span className="muted" style={{ fontSize: 13 }}>{verified && here ? 'Entry counted. You drop off the map when you leave.' : 'You drop off the map when you leave.'}</span></span></div>}
+              <button className={'btn' + (going ? ' on' : '')} aria-pressed={going} onClick={() => checkIn(venue, day, ev)}>{going ? (today && atVenue === venue.id ? 'Checked in · tap to undo' : `You're going${today ? '' : ' ' + dayLong(day)} · tap to cancel`) : today ? "Check in · I'm going" : `Check in for ${dayLong(day).replace(/^on /, '')}`}</button>
+              {!today && going && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>It's on your calendar. Show up that day, stay 3 minutes, and your entry counts.</p>}
+              {today && L && here && atVenue !== venue.id && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>{loc === 'denied' || loc === 'none' ? "Your close friends see you're going. Location is off, so FOMO cannot tell when you arrive and this check-in will not earn an entry." : "Your close friends see you're going. Once you've been here 3 minutes you show as here, and your entry counts."}</p>}
+              {today && L && here && atVenue !== venue.id && loc === 'denied' && <button className="btn ghost" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>}
+            </div>
             {ev ? (
               <div className="col" style={{ gap: 10 }}>
                 <span className="row" style={{ gap: 8 }}><span className="tag">{CATS[ev.category] ?? 'Event'}</span>{ev.featured && <span className="tag">Featured</span>}</span>
@@ -689,11 +697,6 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               {fs.map(f => <div key={f.id} className="row"><Avatar initials={f.initials} src={f.avatar} size={40} /><span className="grow" style={{ fontSize: 15, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.status === 'here' ? 'Here now' : f.goingAt ? `Going at ${f.goingAt}` : 'Going'}</span></div>)}
             </div>}
             <div className="col" style={{ gap: 10 }}>
-              {today && L && atVenue === venue.id && <div className="stat herecard"><span className="heredot" aria-hidden="true" /><span className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>You're here</span><span className="muted" style={{ fontSize: 13 }}>{verified && here ? 'Entry counted. You drop off the map when you leave.' : 'You drop off the map when you leave.'}</span></span></div>}
-              {today && <button className={'btn' + (here ? ' on' : '')} aria-pressed={here} onClick={() => checkIn(venue)}>{here ? (L ? (atVenue === venue.id ? 'Checked in · tap to undo' : "You're going · tap to cancel") : `You're here · ${hours === 0 ? (venue.closes !== 'late' ? `until it closes at ${venue.closes}` : 'until it closes') : `for ${hours} hours`} · tap to leave`) : L ? "Check in · I'm going" : 'Check in'}</button>}
-              {today && L && here && atVenue !== venue.id && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>{loc === 'denied' || loc === 'none' ? "Your close friends see you're going. Location is off, so FOMO cannot tell when you arrive and this check-in will not earn an entry." : "Your close friends see you're going. Once you've been here 3 minutes you show as here, and your entry counts."}</p>}
-              {today && L && here && atVenue !== venue.id && loc === 'denied' && <button className="btn ghost" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>}
-              {!(today && L) && <button className={'btn' + (today ? ' ghost' : going ? ' on' : '')} aria-pressed={going} onClick={() => { tap(); if (L) run(() => api.setPlan(venue.id, api.localDay(day), !going)); else setPlans(p => ({ ...p, [key]: !going })); }}>{going ? `You're going ${dayLong(day)} · tap to cancel` : today ? "I'm going later" : `I'm going ${dayLong(day)}`}</button>}
               {tab !== 'explore' && <button className="btn ghost" onClick={() => { tap(); peeked.current = false; setFocus(f => ({ lat: venue.lat, lng: venue.lng, n: (f?.n ?? 0) + 1 })); setView('map'); setTab('explore'); setOpen(null); }}>See it on the map</button>}
               <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Close friends see your name; everyone else just sees the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
               {(() => { const ph = ev ? eventPhoto(ev) : venuePhoto(venue); return <p className="muted" style={{ fontSize: 12, textAlign: 'center' }}>{credit(ph)}</p>; })()}
@@ -755,7 +758,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
           <button className="btn gold" onClick={() => tellFriends(`${i.title}. You in?`)}>{Icon.share}Send it to someone</button>
           {i.event ? <button className="btn ghost" onClick={() => { const e = i.event!; close(); goTo(e.city, e.venueId, e.day, e.id, true); }}>See {i.event.title.length < 26 ? i.event.title : 'the event'}</button> : <button className="btn ghost" onClick={() => { close(); setView('map'); setTab('explore'); }}>Open the map</button>}
         </div></>); })()}
-      {moment && <Moment m={moment} entries={entries} quiet={ghost} onClose={() => { const v = moment.stage === 'in' ? allVenues.find(x => x.name === moment.venue) : null; setMoment(null); if (v) { setView('map'); setKind('all'); setTab('explore'); setFocus(f => ({ lat: v.lat, lng: v.lng, n: (f?.n ?? 0) + 1 })); } }} onArrive={demo ? arrive : undefined} onShare={() => tellFriends(`I'm going to ${moment.venue} tonight. Come find me.`)} />}
+      {moment && <Moment m={moment} entries={entries} quiet={ghost} onClose={() => { const v = moment.stage === 'in' ? allVenues.find(x => x.name === moment.venue) : null; setMoment(null); if (v) { setView('map'); setKind('all'); setTab('explore'); setFocus(f => ({ lat: v.lat, lng: v.lng, n: (f?.n ?? 0) + 1 })); } }} onArrive={demo && !moment.when ? arrive : undefined} day={moment.when ? dayLong(moment.when) : ''} onShare={() => tellFriends(`I'm going to ${moment.title ? `${moment.title} at ` : ''}${moment.venue}${moment.when ? ' ' + dayLong(moment.when) : ' today'}. Come with me.`)} />}
 
       {sheet === 'drawing' && <Sheet title={`${month} drawing`} sub="Go out, check in, and you are in the running. The first drawing opens soon." onClose={close}>
         <div className="stat" style={{ gap: 10 }}>
@@ -763,7 +766,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
           <span className="pips" aria-hidden="true">{Array.from({ length: MAX_ENTRIES }, (_, i) => <span key={i} className={i < entries ? 'on' : ''} />)}</span>
         </div>
         <div className="col" style={{ gap: 12, fontSize: 15, lineHeight: 1.5 }}>
-          <p><b>One check-in, one entry.</b> Check in whenever you like, even on the way. The entry counts once FOMO confirms you got there.</p>
+          <p><b>One check-in, one entry.</b> Checking in means you plan to go: today, tomorrow or any day ahead. The entry counts once FOMO confirms you got there.</p>
           <p><b>Invite a friend, get an entry.</b> Each person who joins through your link counts as one more.{invited > 0 ? ` You have ${invited} from invites this month.` : ''}</p>
           <p><b>Up to {MAX_ENTRIES} a month.</b> Entries reset on the first.</p>
           <p><b>Free to enter.</b> No purchase is ever needed. Prize and official rules will be posted here before the first drawing.</p>
@@ -833,7 +836,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         const hereName = hereAt ? name(hereAt) : '';
         return (<Sheet title={me.name || 'Your name'} sub={`${me.handle ? '@' + me.handle : 'No username yet'} · This is what ${profileVis === 'friends' ? 'your friends' : 'anyone on FOMO'} can see.`} onClose={close}>
           <div className="col" style={{ gap: 8 }}><span className="h2">Favorite spots</span>{spots.length ? <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{spots.map(s => <span key={s} className="chip" style={{ display: 'flex', alignItems: 'center', height: 40, background: 'var(--card)', color: 'var(--text)' }}>{s}</span>)}</div> : <p className="muted" style={{ fontSize: 14 }}>Tap the heart on a bar or club to add it here.</p>}</div>
-          <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Plans · {ghost ? 'hidden by ghost mode' : shareLive === 'close' ? 'close friends only' : 'all friends'}</span>{myPlans.length ? myPlans.map(p => <span key={p} style={{ fontSize: 16, fontWeight: 600 }}>{p}</span>) : <span className="muted" style={{ fontSize: 14 }}>No plans yet. Tap "I'm going" on a venue.</span>}</div>
+          <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Plans · {ghost ? 'hidden by ghost mode' : shareLive === 'close' ? 'close friends only' : 'all friends'}</span>{myPlans.length ? myPlans.map(p => <span key={p} style={{ fontSize: 16, fontWeight: 600 }}>{p}</span>) : <span className="muted" style={{ fontSize: 14 }}>No plans yet. Check in anywhere, for any day.</span>}</div>
           <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Where you are tonight · {ghost ? 'hidden by ghost mode' : shareLive === 'close' ? 'close friends only' : 'all friends'}</span><span style={{ fontSize: 16, fontWeight: 600 }}>{ghost ? 'Nobody can see this' : hereName ? hereName : 'Not checked in'}</span></div>
         </Sheet>);
       })()}
