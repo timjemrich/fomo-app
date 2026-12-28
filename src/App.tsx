@@ -119,7 +119,7 @@ export default function App() {
   const [draft, setDraft] = useState(me);
   const [profileVis, setProfileVis] = useState<'friends' | 'public'>(() => load('profileVis', 'friends'));
   const [shareLive, setShareLive] = useState<'close' | 'friends'>(() => load('shareLive', 'close'));
-  const sees = (f: Friend) => f.close || !!f.shareLive; // can I see where this friend is tonight? (they marked me close, or share with all friends)
+  const sees = (f: Friend) => f.status === 'going' || f.close || !!f.shareLive; // every friend sees where I'm going; being there right now is for close friends (or all, if they chose that)
   const iShare = (f: Friend) => f.myClose ?? f.close;   // have I marked them close, so they can see me?
   const city = CITIES.find(c => c.id === cityId && c.live) ?? CITIES[0];
   const [real, setReal] = useState<Record<string, Venue[]>>({});
@@ -234,7 +234,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
     save('seenFeed', now.map(key));
     if (fresh.length) {
       if (tabRef.current !== 'friends') setUnseen(n => n + fresh.length);
-      if (!firstFeed.current) { const x = fresh[0]; setNote(fresh.length > 1 ? `${fresh.length} updates from your close friends` : x.status === 'here' ? `${x.name} just checked in at ${x.venue}` : `${x.name} is going to ${x.venue} ${x.day === t ? 'tonight' : 'on ' + new Date(x.day + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`); }
+      if (!firstFeed.current) { const x = fresh[0]; setNote(fresh.length > 1 ? `${fresh.length} updates from your friends` : x.status === 'here' ? `${x.name} just checked in at ${x.venue}` : `${x.name} is going to ${x.venue} ${x.day === t ? 'tonight' : 'on ' + new Date(x.day + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`); }
     }
     firstFeed.current = false;
   };
@@ -308,13 +308,15 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
   const locate = () => { tap(); if (pos) setFocus(f => ({ ...pos, n: (f?.n ?? 0) + 1 })); else { setNote(loc === 'denied' ? 'Location is off for FOMO. Turn it on in your settings.' : 'Finding you…'); startLocation(); } };
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(''), 6000); return () => clearTimeout(t); }, [note]);
   // One idea, one action: checking in means "I plan to go", for today, tomorrow or any day, wherever the button is.
-  // It goes on my calendar, close friends see it, and walking in on that day earns the entry. Tapping again takes it back.
+  // It goes on my calendar, every friend sees it, and walking in on that day earns the entry. Tapping again takes it back.
   const isIn = (id: string, o: number) => !!plans[`${id}@${o}`] || (o === 0 && hereAt === id);
+  const perkAt = (v: Venue) => demo ? PERKS[v.id.length % 3 + (v.type === 'club' ? 0 : 1)] ?? PERKS[1] : undefined;
+  const ticketFor = (v: Venue, o: number, e?: EventItem | null, ev?: EventItem | null): MomentInfo => ({ stage: 'going', venue: v.name, title: ev?.title, kind: v.kind, when: o, photo: e ? eventPhoto(e) : venuePhoto(v), perk: perkAt(v) });
   const checkIn = (v: Venue, o: number, ev?: EventItem | null) => {
     tap(); const on = !isIn(v.id, o), iso = api.localDay(o), key = `${v.id}@${o}`; const e = ev ?? events.find(x => x.venueId === v.id && x.day === iso);
     const celebrate = () => {
       if (o === 0 && atVenue === v.id) { setNote(`Checked in at ${v.name}.`); return; }
-      setOpen(null); setMoment({ stage: 'going', venue: v.name, title: ev?.title, kind: v.kind, when: o, photo: e ? eventPhoto(e) : venuePhoto(v), perk: demo ? PERKS[v.id.length % 3 + (v.type === 'club' ? 0 : 1)] ?? PERKS[1] : undefined });
+      setOpen(null); setMoment(ticketFor(v, o, e, ev));
     };
     if (L) {
       (async () => {
@@ -454,7 +456,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
           {!demo && !q.trim() && view === 'map' && out.length > 0 && topSpot && (
             <button className="card friends-card" onClick={() => setTab('friends')}>
               <span className="row" style={{ gap: 0 }}>{out.slice(0, 3).map((f, i) => <Avatar key={f.id} initials={f.initials} src={f.avatar} overlap={i > 0} />)}</span>
-              <span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>{out.length} close friend{out.length > 1 ? 's are' : ' is'} out</span><span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>{friendsAt(topSpot.id).length} at {topSpot.name}</span></span>
+              <span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>{out.length} friend{out.length > 1 ? 's are' : ' is'} out</span><span style={{ fontSize: 13, fontWeight: 500, color: 'var(--friend)' }}>{friendsAt(topSpot.id).length} at {topSpot.name}</span></span>
               <span className="muted">{Icon.chev}</span>
             </button>
           )}
@@ -548,7 +550,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             return (<>
               <section className="col" style={{ gap: 8 }}>
                 <h2 className="h2">Out tonight</h2>
-                {tonight.length === 0 && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{friends.some(sees) ? 'Nobody is out yet.' : 'When a friend adds you as a close friend, you will see where they are going here.'}</p>}
+                {tonight.length === 0 && <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{friends.length ? 'Nobody is out yet.' : 'Add friends to see where they are going.'}</p>}
                 {tonight.map((r, i) => line(r, 't' + i, r.here ? 'Here now' : r.at ? `Going at ${r.at}` : 'Going tonight', r.venue))}
               </section>
               {ahead.length > 0 && <section className="col" style={{ gap: 8 }}>
@@ -559,7 +561,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
           })()}
           {friends.filter(f => f.close && !iShare(f) && !laterAdds.includes(f.id)).map(f => (
             <div key={'c' + f.id} className="card col" style={{ padding: 16, gap: 12 }}>
-              <div className="row"><Avatar initials={f.initials} src={f.avatar} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13, lineHeight: 1.4 }}>Added you as a close friend. You can see where they are going. Add them back so they can see you.</span></span></div>
+              <div className="row"><Avatar initials={f.initials} src={f.avatar} size={44} /><span className="col grow" style={{ gap: 2 }}><span style={{ fontSize: 16, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13, lineHeight: 1.4 }}>Added you as a close friend. You can see when they get somewhere. Add them back so they can see when you do.</span></span></div>
               <div className="row" style={{ gap: 8 }}>
                 <button className="btn small" style={{ flex: 1 }} onClick={() => { tap(); if (L) run(() => api.setClose(f.id, true)); else setFriends(x => x.map(q => q.id === f.id ? { ...q, myClose: true } : q)); }}>Add back</button>
                 <button className="btn small ghost" style={{ flex: 1 }} onClick={() => setLaterAdds(x => { const n = [...x, f.id]; save('laterAdds', n); return n; })}>Not now</button>
@@ -574,7 +576,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
                 <button className="btn" style={{ height: 46 }} onClick={() => { tap(); if (L) run(() => api.acceptFriend(r.id)); else { setFriends(x => [...x, r]); setRequests(x => x.filter(q => q.id !== r.id)); } }}>Accept</button>
                 <button className="btn ghost" style={{ height: 46 }} onClick={() => { if (L) run(() => api.declineFriend(r.id)); else setRequests(x => x.filter(q => q.id !== r.id)); }}>Decline</button>
               </div>
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>Friends see your profile. Only the people you add as close friends see where you are and where you are going.</p>
+              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5 }}>Friends see your profile and where you are going. Only close friends see when you are actually there.</p>
             </section>
           ))}
           <section className="col" style={{ gap: 4 }}>
@@ -626,7 +628,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               <label htmlFor="ghost" style={{ fontSize: 18, fontWeight: 600 }}>Ghost mode</label>
               <button id="ghost" className="switch" role="switch" aria-checked={ghost} onClick={() => { tap(); setGhost(g => { save('ghost', !g); patchMe({ ghost: !g }); return !g; }); }}><span aria-hidden="true" /></button>
             </div>
-            <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{ghost ? 'On. Nobody sees your name, close friends included. You still count toward the crowd.' : (shareLive === 'close' ? 'Off. The people you added as close friends see where you are and where you are going.' : 'Off. All your friends see where you are and where you are going.') + ' Everyone else only sees the crowd.'}</p>
+            <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{ghost ? 'On. Nobody sees your name, close friends included. You still count toward the crowd.' : (shareLive === 'close' ? 'Off. Your friends see where you are going. Close friends also see when you are there.' : 'Off. All your friends see where you are going and when you are there.') + ' Everyone else only sees the crowd.'}</p>
           </section>
         </div>
       )}
@@ -652,8 +654,9 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             <div className="col" style={{ gap: 10 }}>
               {today && L && atVenue === venue.id && <div className="stat herecard"><span className="heredot" aria-hidden="true" /><span className="col" style={{ gap: 2 }}><span style={{ fontSize: 15, fontWeight: 600 }}>You're here</span><span className="muted" style={{ fontSize: 13 }}>{verified && here ? 'Entry counted. You drop off the map when you leave.' : 'You drop off the map when you leave.'}</span></span></div>}
               <button className={'btn' + (going ? ' on' : '')} aria-pressed={going} onClick={() => checkIn(venue, day, ev)}>{going ? (today && atVenue === venue.id ? 'Checked in · tap to undo' : `You're going${today ? '' : ' ' + dayLong(day)} · tap to cancel`) : today ? "Check in · I'm going" : `Check in for ${dayLong(day).replace(/^on /, '')}`}</button>
+              {going && perkAt(venue) && <button className="btn gold" onClick={() => { tap(); setMoment({ ...ticketFor(venue, day, ev ?? events.find(x => x.venueId === venue.id && x.day === api.localDay(day)), ev), seen: true }); }}>Show my code</button>}
               {!today && going && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>It's on your calendar. Show up that day, stay 3 minutes, and your entry counts.</p>}
-              {today && L && here && atVenue !== venue.id && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>{loc === 'denied' || loc === 'none' ? "Your close friends see you're going. Location is off, so FOMO cannot tell when you arrive and this check-in will not earn an entry." : "Your close friends see you're going. Once you've been here 3 minutes you show as here, and your entry counts."}</p>}
+              {today && L && here && atVenue !== venue.id && <p className="muted" style={{ fontSize: 13, lineHeight: 1.5, textAlign: 'center' }}>{loc === 'denied' || loc === 'none' ? "Your friends see you're going. Location is off, so FOMO cannot tell when you arrive and this check-in will not earn an entry." : "Your friends see you're going. Once you've been here 3 minutes you show as here, and your entry counts."}</p>}
               {today && L && here && atVenue !== venue.id && loc === 'denied' && <button className="btn ghost" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>}
             </div>
             {ev ? (
@@ -693,12 +696,12 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             </div>}
             {!today && !ev && <div className="stat"><span className="muted" style={{ fontSize: 13 }}>The lineup for this date has not been announced yet.</span></div>}
             {fs.length > 0 && <div className="col" style={{ gap: 12 }}>
-              <h2 style={{ fontSize: 13, fontWeight: 600, color: 'var(--friend)' }}>Close friends here</h2>
+              <h2 style={{ fontSize: 13, fontWeight: 600, color: 'var(--friend)' }}>Your friends</h2>
               {fs.map(f => <div key={f.id} className="row"><Avatar initials={f.initials} src={f.avatar} size={40} /><span className="grow" style={{ fontSize: 15, fontWeight: 500 }}>{f.name}</span><span className="muted" style={{ fontSize: 13 }}>{f.status === 'here' ? 'Here now' : f.goingAt ? `Going at ${f.goingAt}` : 'Going'}</span></div>)}
             </div>}
             <div className="col" style={{ gap: 10 }}>
               {tab !== 'explore' && <button className="btn ghost" onClick={() => { tap(); peeked.current = false; setFocus(f => ({ lat: venue.lat, lng: venue.lng, n: (f?.n ?? 0) + 1 })); setView('map'); setTab('explore'); setOpen(null); }}>See it on the map</button>}
-              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Close friends see your name; everyone else just sees the crowd.' : 'The people you added as close friends see your name. Everyone else only sees the crowd.'}</p>
+              <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{ghost ? 'Ghost mode is on. Nobody sees your name; you only add to the crowd.' : L ? 'You only show as here while your phone is actually here. Friends see where you are going, close friends see when you are there, and everyone else just sees the crowd.' : 'Your friends see you are going. Everyone else only sees the crowd.'}</p>
               {(() => { const ph = ev ? eventPhoto(ev) : venuePhoto(venue); return <p className="muted" style={{ fontSize: 12, textAlign: 'center' }}>{credit(ph)}</p>; })()}
             </div>
           </div>
@@ -715,7 +718,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
           </section>
           <h2 className="h2 sethead">Privacy</h2>
           <section className="card col setgroup">
-            <button className="setting" onClick={() => setShareLive(v => { const n = v === 'close' ? 'friends' : 'close'; save('shareLive', n); patchMe({ share_live: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees where I am</span><span className="muted" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4 }}>Your check-ins and the plans you make</span></span><span className="muted" style={{ fontSize: 14 }}>{ghost ? 'Nobody' : shareLive === 'close' ? 'Close friends' : 'All friends'}</span></button>
+            <button className="setting" onClick={() => setShareLive(v => { const n = v === 'close' ? 'friends' : 'close'; save('shareLive', n); patchMe({ share_live: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees when I'm there</span><span className="muted" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4 }}>All your friends see where you are going</span></span><span className="muted" style={{ fontSize: 14 }}>{ghost ? 'Nobody' : shareLive === 'close' ? 'Close friends' : 'All friends'}</span></button>
             <button className="setting" onClick={() => setProfileVis(v => { const n = v === 'friends' ? 'public' : 'friends'; save('profileVis', n); patchMe({ is_public: n === 'public' }); return n; })}><span className="col" style={{ gap: 2 }}><span>Who sees my profile</span><span className="muted" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4 }}>Name, photo and favorite spots</span></span><span className="muted" style={{ fontSize: 14 }}>{profileVis === 'friends' ? 'Friends' : 'Everyone'}</span></button>
             <button className="setting" onClick={() => setHours(h => { const n = h === 0 ? 2 : h === 2 ? 3 : h === 3 ? 4 : 0; save('checkout', n); patchMe(n === 0 ? { checkout_mode: 'close' } : { checkout_mode: 'hours', checkin_hours: n }); return n; })}><span className="col" style={{ gap: 2 }}><span>Check-ins end</span><span className="muted" style={{ fontSize: 12, fontWeight: 400, lineHeight: 1.4 }}>When you stop showing at a venue</span></span><span className="muted" style={{ fontSize: 14 }}>{hours === 0 ? 'When it closes' : `After ${hours} hours`}</span></button>
             <button className="setting" onClick={() => setSheet('blocked')}><span>Blocked people</span><span className="muted" style={{ fontSize: 14 }}>{blocked.length || 'None'}</span></button>
@@ -726,7 +729,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
             {nat ? <div className="setting"><span className="col" style={{ gap: 2 }}><span>On this phone</span><span className="muted setsub">{nat.push === 'on' ? 'FOMO can send you the notifications below.' : nat.push === 'denied' ? 'Turned off in iPhone Settings.' : 'Allow FOMO to send notifications.'}</span></span>
               {nat.push === 'on' ? <span className="setok">On</span> : <button className="chip setact" onClick={async () => { tap(); if (nat.push === 'denied') await native.openSettings(); else { const st = await native.enablePush(); if (st) setNat(st); } }}>{nat.push === 'denied' ? 'Open Settings' : 'Turn on'}</button>}</div>
               : <div className="setting"><span className="col" style={{ gap: 2 }}><span>On this phone</span><span className="muted setsub">Notifications arrive in the FOMO iPhone app. In a browser, updates show while FOMO is open.</span></span><span className="muted" style={{ fontSize: 14 }}>iPhone app</span></div>}
-            {([['going', 'A close friend is going out', 'When someone who shares with you checks in'], ['here', 'A close friend arrives', 'When they actually get there'], ['favorites', 'Your favorite spots', 'An event tonight, or a close friend there'], ['friends', 'Friend requests', 'Requests, and when someone adds you as a close friend']] as const).map(([k, t, d]) => (
+            {([['going', 'A friend is going out', 'When a friend checks in somewhere'], ['here', 'A close friend arrives', 'When they actually get there'], ['favorites', 'Your favorite spots', 'An event tonight, or a close friend there'], ['friends', 'Friend requests', 'Requests, and when someone adds you as a close friend']] as const).map(([k, t, d]) => (
               <div key={k} className="setting">
                 <label htmlFor={'al-' + k} className="col" style={{ gap: 2 }}><span>{t}</span><span className="muted setsub">{d}</span></label>
                 <button id={'al-' + k} className="switch" role="switch" aria-checked={alerts[k]} onClick={() => { tap(); setAlert(k); }}><span aria-hidden="true" /></button>
@@ -758,7 +761,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
           <button className="btn gold" onClick={() => tellFriends(`${i.title}. You in?`)}>{Icon.share}Send it to someone</button>
           {i.event ? <button className="btn ghost" onClick={() => { const e = i.event!; close(); goTo(e.city, e.venueId, e.day, e.id, true); }}>See {i.event.title.length < 26 ? i.event.title : 'the event'}</button> : <button className="btn ghost" onClick={() => { close(); setView('map'); setTab('explore'); }}>Open the map</button>}
         </div></>); })()}
-      {moment && <Moment m={moment} entries={entries} quiet={ghost} onClose={() => { const v = moment.stage === 'in' ? allVenues.find(x => x.name === moment.venue) : null; setMoment(null); if (v) { setView('map'); setKind('all'); setTab('explore'); setFocus(f => ({ lat: v.lat, lng: v.lng, n: (f?.n ?? 0) + 1 })); } }} onArrive={demo && !moment.when ? arrive : undefined} day={moment.when ? dayLong(moment.when) : ''} onShare={() => tellFriends(`I'm going to ${moment.title ? `${moment.title} at ` : ''}${moment.venue}${moment.when ? ' ' + dayLong(moment.when) : ' today'}. Come with me.`)} />}
+      {moment && <Moment m={moment} entries={entries} quiet={ghost} onClose={() => { const v = moment.stage === 'in' ? allVenues.find(x => x.name === moment.venue) : null; setMoment(null); if (v) { setView('map'); setKind('all'); setTab('explore'); setFocus(f => ({ lat: v.lat, lng: v.lng, n: (f?.n ?? 0) + 1 })); } }} onArrive={demo && !moment.when ? arrive : undefined} day={moment.when ? dayLong(moment.when) : ''} />}
 
       {sheet === 'drawing' && <Sheet title={`${month} drawing`} sub="Go out, check in, and you are in the running. The first drawing opens soon." onClose={close}>
         <div className="stat" style={{ gap: 10 }}>
@@ -804,7 +807,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         </div>
       </Sheet>}
 
-      {sheet === 'add' && <Sheet title="Add a friend" sub="They get a request. Once they accept, you can see each other's profiles. Add them as a close friend to let them see where you are going." onClose={close}>
+      {sheet === 'add' && <Sheet title="Add a friend" sub="They get a request. Once they accept, you see where each other is going. Add them as a close friend to let them see when you are actually there." onClose={close}>
         <form className="col" style={{ gap: 12 }} onSubmit={async e => { e.preventDefault(); const t = addText.trim(); if (!t) return; tap(); if (L) { try { const p = await api.findProfile(t); if (!p) { setErr('Nobody has that username.'); return; } await api.requestFriend(p.id); setPending(x => [...x, `${p.display_name} (@${p.handle})`]); } catch (e2) { setErr(/duplicate/i.test(String(e2)) ? 'You already sent them a request.' : 'Could not send the request.'); return; } } else setPending(p => [...p, t]); setAddText(''); close(); }}>
           <label htmlFor="addf" className="h2">{L ? 'Their username' : 'Phone number or username'}</label>
           <input id="addf" className="field" value={addText} onChange={e => setAddText(e.target.value)} placeholder={L ? 'e.g. maya.r' : 'e.g. 813 555 0142'} autoComplete="off" />
@@ -818,9 +821,9 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         return (<Sheet title={f.name} sub={`@${f.handle} · ${mine ? 'Close friend' : 'Friend'}`} onClose={close}>
           {f.spots && f.spots.length > 0 && <div className="col" style={{ gap: 8 }}><span className="h2">Favorite spots</span><div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{f.spots.map(s => <span key={s} className="chip" style={{ display: 'flex', alignItems: 'center', height: 40, background: 'var(--card)', color: 'var(--text)' }}>{s}</span>)}</div></div>}
           {f.plan && <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Shared plan</span><span style={{ fontSize: 16, fontWeight: 600 }}>{f.plan}</span></div>}
-          <div className="stat"><span className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>{sees(f) ? (f.venueId && !f.plan ? `Tonight: ${name(f.venueId) || 'out'}` : 'Not out right now.') : `You will see where ${f.name} is going once they add you as a close friend.`}</span></div>
+          <div className="stat"><span className="muted" style={{ fontSize: 13, lineHeight: 1.5 }}>{sees(f) ? (f.venueId && !f.plan ? `Tonight: ${name(f.venueId) || 'out'}` : 'Not out right now.') : `Not going anywhere yet. When ${f.name} checks in, you will see it here.`}</span></div>
           <button className={'btn' + (mine ? ' ghost' : '')} onClick={() => { tap(); if (L) run(() => api.setClose(f.id, !mine)); else setFriends(x => demo ? [...x.filter(q => q.id !== f.id), { ...f, myClose: !mine }] : x.map(q => q.id === f.id ? { ...q, myClose: !mine } : q)); }}>{mine ? 'Remove from close friends' : 'Add to close friends'}</button>
-          <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{mine ? (f.close ? `${f.name} sees where you are going, and you see them.` : `${f.name} can see where you are going. You will see them once they add you back.`) : (f.close ? `${f.name} shares with you. Add them back so they can see where you are going.` : `Close friends see where you are and where you are going. Adding ${f.name} does not show you where they are until they add you back.`)}</p>
+          <p className="muted" style={{ fontSize: 12, lineHeight: 1.5, textAlign: 'center' }}>{mine ? (f.close ? `You and ${f.name} see when the other gets somewhere.` : `${f.name} can see when you are there. You will see the same once they add you back.`) : (f.close ? `${f.name} lets you see when they are there. Add them back so they can see when you are.` : `${f.name} sees where you are going. Close friends also see when you are actually there.`)}</p>
           <div className="card col" style={{ overflow: 'hidden', background: 'var(--card)' }}>
             <button className="setting" onClick={() => removeFriend(f, false)}><span>Remove friend</span></button>
             <button className="setting" onClick={() => removeFriend(f, true)}><span>Block</span></button>
@@ -836,7 +839,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         const hereName = hereAt ? name(hereAt) : '';
         return (<Sheet title={me.name || 'Your name'} sub={`${me.handle ? '@' + me.handle : 'No username yet'} · This is what ${profileVis === 'friends' ? 'your friends' : 'anyone on FOMO'} can see.`} onClose={close}>
           <div className="col" style={{ gap: 8 }}><span className="h2">Favorite spots</span>{spots.length ? <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>{spots.map(s => <span key={s} className="chip" style={{ display: 'flex', alignItems: 'center', height: 40, background: 'var(--card)', color: 'var(--text)' }}>{s}</span>)}</div> : <p className="muted" style={{ fontSize: 14 }}>Tap the heart on a bar or club to add it here.</p>}</div>
-          <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Plans · {ghost ? 'hidden by ghost mode' : shareLive === 'close' ? 'close friends only' : 'all friends'}</span>{myPlans.length ? myPlans.map(p => <span key={p} style={{ fontSize: 16, fontWeight: 600 }}>{p}</span>) : <span className="muted" style={{ fontSize: 14 }}>No plans yet. Check in anywhere, for any day.</span>}</div>
+          <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Plans · {ghost ? 'hidden by ghost mode' : 'all friends'}</span>{myPlans.length ? myPlans.map(p => <span key={p} style={{ fontSize: 16, fontWeight: 600 }}>{p}</span>) : <span className="muted" style={{ fontSize: 14 }}>No plans yet. Check in anywhere, for any day.</span>}</div>
           <div className="stat"><span className="muted" style={{ fontSize: 12 }}>Where you are tonight · {ghost ? 'hidden by ghost mode' : shareLive === 'close' ? 'close friends only' : 'all friends'}</span><span style={{ fontSize: 16, fontWeight: 600 }}>{ghost ? 'Nobody can see this' : hereName ? hereName : 'Not checked in'}</span></div>
         </Sheet>);
       })()}
@@ -899,7 +902,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
               ? <p><b>With the app closed, if you choose.</b> Right now FOMO only knows you arrived while the app is open. Turn on "Notice when I arrive" in Settings and your phone tells FOMO when you reach a venue and when you leave, without opening the app. It does not follow you in between.</p>
               : <p><b>With the app closed, in the iPhone app.</b> In a browser FOMO only knows you arrived while it is open. The FOMO iPhone app can notice you arrive and leave a venue without being opened, if you turn on "Notice when I arrive". It does not follow you in between.</p>}
           <p><b>You stop showing by yourself.</b> You drop off the map when you leave, {hours === 0 ? 'when the venue closes' : `after ${hours} hours`}, or when you check in somewhere else.</p>
-          <p><b>Never your exact spot.</b> The people you add as close friends see the venue name. Everyone else sees a crowd level.</p>
+          <p><b>Never your exact spot.</b> Friends see the place you are going to, and close friends see when you are there. Everyone else sees a crowd level.</p>
           <p><b>Never sold.</b> Your location is not kept after a check-in ends and is never sold.</p>
         </div>
       </Sheet>}
@@ -919,7 +922,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
         <p className="muted" style={{ fontSize: 15, lineHeight: 1.55 }}>It is how FOMO knows you actually showed up. Without it you can still browse and check in, but you will not show as here and your check-ins cannot earn drawing entries.</p>
         <div className="stat col" style={{ gap: 8, textAlign: 'left', fontSize: 14, lineHeight: 1.5 }}>
           <p><b>Only at venues.</b> Nobody sees you at home, at work or on the way.</p>
-          <p><b>Never your exact spot.</b> Close friends see the venue. Everyone else sees a crowd level.</p>
+          <p><b>Never your exact spot.</b> Friends see the place. Everyone else sees a crowd level.</p>
           <p><b>Never stored or sold.</b> Your position is checked against venue addresses and thrown away.</p>
         </div>
         <button className="btn" onClick={() => { setLoc('checking'); startLocation(); }}>Turn on location</button>
@@ -933,7 +936,7 @@ const host = (url: string) => { try { return new URL(url).hostname.replace(/^www
           <h1 className="serif" style={{ fontSize: 64, fontWeight: 600, letterSpacing: -2, lineHeight: 1 }}>fomo</h1>
           <p style={{ fontSize: 20, lineHeight: 1.4 }}>See where the night is.</p>
           <div className="col" style={{ gap: 22, marginTop: 80 }}>
-            {[['A live map of the crowd', 'Venues glow as they fill up, tonight or on any date you pick.'], ['Find your close friends', 'See which friends are out and where, and meet them there.'], ['Private by design', 'Only close friends ever see your name. Everyone else sees a crowd.']].map(([t, d]) => <div key={t} className="col" style={{ gap: 4 }}><span style={{ fontSize: 16, fontWeight: 600 }}>{t}</span><span className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{d}</span></div>)}
+            {[['A live map of the crowd', 'Venues glow as they fill up, tonight or on any date you pick.'], ['Find your friends', 'See which friends are out and where, and meet them there.'], ['Private by design', 'Only your friends ever see your name. Everyone else sees a crowd.']].map(([t, d]) => <div key={t} className="col" style={{ gap: 4 }}><span style={{ fontSize: 16, fontWeight: 600 }}>{t}</span><span className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>{d}</span></div>)}
           </div>
           <div className="col" style={{ gap: 12, marginTop: 'auto' }}>
             <button className="btn" onClick={() => { save('welcomed', true); setWelcomed(true); }}>Continue</button>

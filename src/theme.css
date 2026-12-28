@@ -297,7 +297,7 @@ div.search { padding-right: 8px; }
 .bigtix { width: min(300px, 100%); transform: rotate(-2deg); animation: drop .72s cubic-bezier(.3,.7,.4,1); filter: drop-shadow(0 22px 34px rgba(0,0,0,.45)); }
 .moment.in .bigtix { transform: none; }
 .tixtop { border-radius: 24px 24px 0 0; overflow: hidden; background: #FCF9F2; color: #26241D; } .tixtop .pic { height: clamp(110px, 23vh, 190px); border-radius: 0; background: #E9E0CC; } .tixname { padding: 18px 20px 8px; display: flex; flex-direction: column; gap: 4px; } .tixname b { font-family: var(--serif); font-size: 28px; font-weight: 600; line-height: 1.08; letter-spacing: -.4px; } .tixname small { font-size: 14px; color: #5F5A4B; }
-.perf { height: 20px; margin: -1px 0; background: radial-gradient(circle at 0 50%, transparent 10px, #FCF9F2 10.5px) left / 51% 100% no-repeat, radial-gradient(circle at 100% 50%, transparent 10px, #FCF9F2 10.5px) right / 51% 100% no-repeat; } .perf i { display: block; margin: 0 20px; height: 10px; border-bottom: 2px dashed #D8CDB6; }
+.perf { position: relative; z-index: 2; height: 24px; margin: -1px 0 0; background: radial-gradient(circle at 0 50%, transparent 10px, #FCF9F2 10.5px) left / 51% 100% no-repeat, radial-gradient(circle at 100% 50%, transparent 10px, #FCF9F2 10.5px) right / 51% 100% no-repeat; } .perf i { display: block; margin: 0 20px; height: 10px; border-bottom: 2px dashed #D8CDB6; }
 .stub { min-height: 160px; border-radius: 0 0 24px 24px; background: #FCF9F2; color: #26241D; padding: 10px 20px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; font-size: 14px; }
 .stub b { font-family: var(--serif); font-size: 23px; font-weight: 700; line-height: 1.08; } .stub span { color: #5F5A4B; }
 .stub.gold { background: #E3B764; transform-origin: top; animation: flip .5s .15s cubic-bezier(.2,.9,.3,1.3) backwards; } .stub.gold span { color: #26241D; font-weight: 600; }
@@ -364,3 +364,19 @@ div.search { padding-right: 8px; }
 .ideamood { font-size: 13px; font-weight: 600; color: var(--hot); }
 @media (max-height: 700px) { .ttl { font-size: 27px; } .ttl.xl { font-size: 33px; } .ttl.s { font-size: 23px; } .foot { padding-top: 16px; } .acts { padding: 12px 20px 14px; } .inbtn { min-height: 48px; } .halfsay b { font-size: 22px; } }
 @media (prefers-reduced-motion: reduce) { .thing { transform: none !important; } .foot { transform: none; opacity: 1; } .thing.won .foot, .feed.fwd, .feed.back { animation: none; } }
+
+/* The check-in ticket rips along its perforation, left to right, and drops away from the code underneath. */
+.under { position: relative; margin-top: -9px; } .under .stub { padding-top: 24px; min-height: 172px; }
+.under .stub.gold { visibility: hidden; animation: none; overflow: hidden; position: relative; } .r1 .under .stub.gold, .r2 .under .stub.gold { visibility: visible; } .r1 .under .stub.gold > * { animation: codein .5s .42s cubic-bezier(.2,.9,.3,1.25) backwards; }
+.r1 .under .stub.gold::after { content: ''; position: absolute; top: -20%; bottom: -20%; left: -40%; width: 34%; background: linear-gradient(90deg, transparent, rgba(255,252,240,.7), transparent); transform: skewX(-18deg); animation: shine .7s .6s ease-out backwards; }
+.under .cover { position: absolute; inset: -2px 0 0; transform-origin: 100% 6px; } .under .cover b { font-size: 30px; letter-spacing: -.4px; }
+.r1 .cover { animation: riptear 1s linear forwards; } .r1 .tixtop, .r1 .perf { animation: tug .5s ease-out; }
+.bigtix.still { animation: none; } .moment.in .under .stub.gold > * { animation: none; }
+@keyframes riptear { 0% { transform: none; } 6% { transform: translate(-1px,1px) rotate(-.6deg); } 14% { transform: translate(0,1px) rotate(-1.8deg); } 20% { transform: translate(0,1px) rotate(-1.9deg); } 30% { transform: translate(0,2px) rotate(-4.6deg); } 36% { transform: translate(0,2px) rotate(-4.9deg); } 48% { transform: translate(1px,4px) rotate(-10deg); animation-timing-function: cubic-bezier(.5,0,.9,.6); } 100% { transform: translate(-46px,680px) rotate(-52deg); } }
+@keyframes tug { 0%, 100% { transform: none; } 25% { transform: translateY(1.500px) rotate(-.3deg); } 60% { transform: translateY(2px) rotate(-.4deg); } 80% { transform: translateY(-3px) rotate(.3deg); } }
+@keyframes codein { from { transform: scale(.86); opacity: 0; } }
+@keyframes shine { to { left: 120%; } }
+@media (max-height: 700px) { .under .stub { min-height: 138px; } }
+.moment .btn.cream { background: #FCF9F2; border-color: #FCF9F2; color: #26241D; } .stubwrap:has(.r1) { z-index: 2; pointer-events: none; }
+.tixname b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }  .tixname b { padding-bottom: 4px; margin-bottom: -4px; }
+@media (max-height: 620px) { .moment { padding-top: calc(16px + env(safe-area-inset-top)); gap: 8px; } .momenttop h1 { font-size: 34px; } .momenttop p { font-size: 13px; } .tixtop .pic { height: 70px; } .tixname { padding: 12px 18px 4px; } .tixname b { font-size: 21px; } .under .stub { min-height: 118px; } .qr { width: 78px; height: 78px; padding: 6px; } .stub b { font-size: 19px; } .stub.side { gap: 12px; font-size: 12.500px; } .momentbtns { min-height: 0; } }
